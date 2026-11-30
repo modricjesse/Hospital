@@ -17,16 +17,17 @@ import { ToastMessage } from '../components/Toast';
 import {
   auth,
   db,
-  googleProvider,
   testFirestoreConnection,
   setCachedAccessToken,
+  signInWithStandardGoogle,
+  authorizeGmailWorkspace,
+  formatFirebaseAuthError,
+  AuthErrorDetails,
 } from '../firebase';
 import {
-  signInWithPopup,
   signOut as fbSignOut,
   onAuthStateChanged,
   User as FirebaseUser,
-  GoogleAuthProvider,
 } from 'firebase/auth';
 import {
   collection,
@@ -51,7 +52,11 @@ interface HospitalContextType {
   // Firebase Auth & State
   firebaseUser: FirebaseUser | null;
   signInWithGoogle: () => Promise<void>;
+  connectGmailAccess: () => Promise<string>;
   signOutFirebase: () => Promise<void>;
+  isSigningIn: boolean;
+  authError: AuthErrorDetails | null;
+  clearAuthError: () => void;
   isFirebaseConnected: boolean;
 
   // Patient & Clinical Workflows
@@ -242,6 +247,10 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Firebase Auth State
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [isFirebaseConnected, setIsFirebaseConnected] = useState<boolean>(false);
+  const [isSigningIn, setIsSigningIn] = useState<boolean>(false);
+  const [authError, setAuthError] = useState<AuthErrorDetails | null>(null);
+
+  const clearAuthError = useCallback(() => setAuthError(null), []);
 
   // Clinical Seeds
   const [intakes, setIntakes] = useState<SymptomIntake[]>([
@@ -713,6 +722,8 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
 
         await hydrateRecordsFromServer(user);
+      } else {
+        setCachedAccessToken(null);
       }
     });
 
@@ -720,10 +731,31 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [hydrateRecordsFromServer]);
 
   const signInWithGoogle = async () => {
-    const result = await signInWithPopup(auth, googleProvider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (credential?.accessToken) {
-      setCachedAccessToken(credential.accessToken);
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      await signInWithStandardGoogle();
+    } catch (err) {
+      const details = formatFirebaseAuthError(err);
+      setAuthError(details);
+      throw err;
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const connectGmailAccess = async (): Promise<string> => {
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      const { accessToken } = await authorizeGmailWorkspace();
+      return accessToken;
+    } catch (err) {
+      const details = formatFirebaseAuthError(err);
+      setAuthError(details);
+      throw err;
+    } finally {
+      setIsSigningIn(false);
     }
   };
 
@@ -731,6 +763,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     await fbSignOut(auth);
     setCachedAccessToken(null);
     setFirebaseUser(null);
+    setAuthError(null);
     setCurrentUser(DEFAULT_USERS[0]);
   };
 
@@ -1255,7 +1288,11 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         switchRole,
         firebaseUser,
         signInWithGoogle,
+        connectGmailAccess,
         signOutFirebase,
+        isSigningIn,
+        authError,
+        clearAuthError,
         isFirebaseConnected,
         intakes,
         consultations,

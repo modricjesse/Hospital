@@ -15,7 +15,7 @@ import { GeminiChatbot } from './components/GeminiChatbot';
 import { LiveVoiceConversation } from './components/LiveVoiceConversation';
 import { WebRtcConsultationModal } from './components/WebRtcConsultationModal';
 import { ToastContainer } from './components/Toast';
-import { AlertTriangle, X, ExternalLink } from 'lucide-react';
+import { AlertTriangle, X, ExternalLink, Copy, Check, RefreshCw } from 'lucide-react';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -65,13 +65,22 @@ class ClinicalErrorBoundary extends Component<{ children: ReactNode }, ErrorBoun
 }
 
 const AppContent: React.FC = () => {
-  const { toasts, dismissToast, closeVideoCall } = useHospital();
+  const {
+    toasts,
+    dismissToast,
+    closeVideoCall,
+    authError,
+    clearAuthError,
+    signInWithGoogle,
+    isSigningIn,
+  } = useHospital();
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('patient');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isCallModalOpen, setIsCallModalOpen] = useState(false);
   const [isDispatchOpen, setIsDispatchOpen] = useState(false);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   // Listen for Google Maps Platform demo key quota events
   useEffect(() => {
@@ -141,6 +150,75 @@ const AppContent: React.FC = () => {
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenDispatch={() => setIsDispatchOpen(true)}
         />
+
+        {/* Actionable Google Sign-In Diagnostic Banner */}
+        {authError && (
+          <div
+            role="alert"
+            className="bg-red-50 dark:bg-red-950/60 border-b border-red-200 dark:border-red-900/70 px-4 sm:px-6 py-3"
+          >
+            <div className="max-w-[1380px] mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertTriangle className="h-4 w-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+                <div className="text-xs space-y-1 min-w-0">
+                  <div className="font-semibold text-red-900 dark:text-red-200 flex flex-wrap items-center gap-2">
+                    <span>{authError.title}</span>
+                    <span className="font-mono text-[11px] font-normal text-red-700 dark:text-red-300">
+                      ({authError.code})
+                    </span>
+                  </div>
+                  <p className="text-red-800 dark:text-red-300/90 leading-relaxed">
+                    {authError.message}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                    {authError.domainToAdd && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(authError.domainToAdd!);
+                          setCopiedDomain(true);
+                          setTimeout(() => setCopiedDomain(false), 2000);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 text-red-900 dark:text-red-200 font-mono text-[11px] cursor-pointer hover:bg-red-50 dark:hover:bg-red-950"
+                      >
+                        {copiedDomain ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        <span>{copiedDomain ? 'Copied domain' : `Copy ${authError.domainToAdd}`}</span>
+                      </button>
+                    )}
+                    {authError.actionUrl && (
+                      <a
+                        href={authError.actionUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold underline text-red-900 dark:text-red-200"
+                      >
+                        <span>{authError.actionLabel || 'Open Firebase Console'}</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isSigningIn}
+                      onClick={() => signInWithGoogle().catch(() => {})}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-red-700 hover:bg-red-800 text-white text-[11px] font-medium cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${isSigningIn ? 'animate-spin' : ''}`} />
+                      <span>Retry Sign-In</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={clearAuthError}
+                aria-label="Dismiss authentication notice"
+                className="p-1 rounded-md text-red-700 dark:text-red-300 hover:bg-red-200/60 dark:hover:bg-red-900/60 cursor-pointer self-start sm:self-center shrink-0"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Primary Clinical Content */}
         <main className="flex-1 w-full max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 py-6">

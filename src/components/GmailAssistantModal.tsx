@@ -26,7 +26,7 @@ export const GmailAssistantModal: React.FC<{ isOpen: boolean; onClose: () => voi
   isOpen,
   onClose,
 }) => {
-  const { signInWithGoogle, addToast } = useHospital();
+  const { connectGmailAccess, isSigningIn, addToast } = useHospital();
   const [messages, setMessages] = useState<GmailMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'inbox' | 'compose'>('inbox');
@@ -229,28 +229,33 @@ export const GmailAssistantModal: React.FC<{ isOpen: boolean; onClose: () => voi
               </div>
               <Button
                 variant="primary"
+                disabled={isSigningIn}
                 onClick={async () => {
                   try {
-                    await signInWithGoogle();
+                    await connectGmailAccess();
                     addToast({
                       type: 'success',
-                      title: 'Google Account Connected',
-                      message: 'Gmail clinical dispatch is ready.',
+                      title: 'Gmail Connected',
+                      message: 'Gmail clinical dispatch is now authorized.',
                     });
                     fetchInbox();
                   } catch (e: any) {
-                    addToast({
-                      type: 'error',
-                      title: 'Sign-In Failed',
-                      message: e.message || 'Unable to connect Google account.',
-                    });
+                    setErrorMsg(
+                      e?.message ||
+                        'Unable to authorize Gmail access. Make sure your account is added as a test user on the OAuth consent screen.'
+                    );
                   }
                 }}
                 className="gap-2"
               >
                 <ShieldCheck className="h-4 w-4" />
-                <span>Sign in with Google</span>
+                <span>{isSigningIn ? 'Connecting Gmail…' : 'Authorize Gmail Access'}</span>
               </Button>
+              {errorMsg && (
+                <div className="max-w-md mx-auto p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 text-left">
+                  {errorMsg}
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-4">
