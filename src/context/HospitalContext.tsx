@@ -19,7 +19,8 @@ import {
   db,
   testFirestoreConnection,
   setCachedAccessToken,
-  signInWithStandardGoogle,
+  signInWithGoogle as firebaseSignInWithGoogle,
+  getLastAuthError,
   authorizeGmailWorkspace,
   formatFirebaseAuthError,
   AuthErrorDetails,
@@ -734,11 +735,14 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setIsSigningIn(true);
     setAuthError(null);
     try {
-      await signInWithStandardGoogle();
-    } catch (err) {
-      const details = formatFirebaseAuthError(err);
-      setAuthError(details);
-      throw err;
+      const user = await firebaseSignInWithGoogle();
+      if (!user) {
+        const err = getLastAuthError();
+        if (err) {
+          setAuthError(formatFirebaseAuthError(err));
+          throw err;
+        }
+      }
     } finally {
       setIsSigningIn(false);
     }

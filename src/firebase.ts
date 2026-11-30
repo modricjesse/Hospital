@@ -4,30 +4,29 @@ import {
   GoogleAuthProvider,
   signInWithPopup,
   reauthenticateWithPopup,
-  User as FirebaseUser,
+  User,
 } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
+// Initialize Firebase, Firestore, and Auth from provisioned project config
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, (firebaseConfig as any).firestoreDatabaseId);
 export const auth = getAuth(app);
 
-// Standard Google Sign-In provider (no restricted Workspace scopes so login is never blocked)
+// Initialize the Google Auth Provider (clean default configuration)
 export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-// Dedicated Gmail Clinical Dispatch provider (requested incrementally only when connecting Gmail)
+// Dedicated Gmail Clinical Dispatch provider (used only when explicitly authorizing Gmail)
 export const gmailGoogleProvider = new GoogleAuthProvider();
 gmailGoogleProvider.addScope('https://mail.google.com/');
 gmailGoogleProvider.addScope('https://www.googleapis.com/auth/gmail.send');
 gmailGoogleProvider.addScope('https://www.googleapis.com/auth/gmail.readonly');
 gmailGoogleProvider.addScope('https://www.googleapis.com/auth/gmail.modify');
-gmailGoogleProvider.setCustomParameters({ prompt: 'consent select_account' });
 
-// In-memory access token cache (never stored in localStorage/sessionStorage)
+// In-memory access token cache (never persisted to localStorage/sessionStorage)
 let cachedAccessToken: string | null = null;
-let signInInFlight = false;
+let lastAuthError: unknown = null;
 
 export function setCachedAccessToken(token: string | null) {
   cachedAccessToken = token;
@@ -35,6 +34,10 @@ export function setCachedAccessToken(token: string | null) {
 
 export function getCachedAccessToken(): string | null {
   return cachedAccessToken;
+}
+
+export function getLastAuthError(): unknown {
+  return lastAuthError;
 }
 
 export interface AuthErrorDetails {
@@ -110,45 +113,47 @@ export function formatFirebaseAuthError(error: unknown): AuthErrorDetails {
   }
 }
 
-export async function signInWithStandardGoogle(): Promise<FirebaseUser> {
-  if (signInInFlight) {
-    throw { code: 'auth/cancelled-popup-request', message: 'Sign-in is already in progress.' };
-  }
-  signInInFlight = true;
+/**
+ * Initiates the Google Sign-In flow via a popup window.
+ */
+export const signInWithGoogle = async (): Promise<User | null> => {
+  lastAuthError = null;
   try {
     const result = await signInWithPopup(auth, googleProvider);
-    return result.user;
-  } finally {
-    signInInFlight = false;
-  }
-}
-
-export async function authorizeGmailWorkspace(): Promise<{
-  user: FirebaseUser;
-  accessToken: string;
-}> {
-  if (signInInFlight) {
-    throw { code: 'auth/cancelled-popup-request', message: 'Authorization is already in progress.' };
-  }
-  signInInFlight = true;
-  try {
-    const result = auth.currentUser
-      ? await reauthenticateWithPopup(auth.currentUser, gmailGoogleProvider)
-      : await signInWithPopup(auth, gmailGoogleProvider);
-
     const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw {
-        code: 'auth/missing-gmail-token',
-        message: 'Google did not return a Gmail access token. Please grant Gmail permission in the consent popup.',
-      };
+    const token = credential?.accessToken;
+    if (token) {
+      cachedAccessToken = token;
     }
 
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
-  } finally {
-    signInInFlight = false;
+    const user = result.user;
+    console.log('Successfully logged in:', user.displayName);
+    return user;
+  } catch (error: any) {
+    lastAuthError = error;
+    console.error('Authentication failed:', error?.code, error?.message);
+    return null;
   }
+};
+
+export async function authorizeGmailWorkspace(): Promise<{
+  user: User;
+  accessToken: string;
+}> {
+  const result = auth.currentUser
+    ? await reauthenticateWithPopup(auth.currentUser, gmailGoogleProvider)
+    : await signInWithPopup(auth, gmailGoogleProvider);
+
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (!credential?.accessToken) {
+    throw {
+      code: 'auth/missing-gmail-token',
+      message: 'Google did not return a Gmail access token. Please grant Gmail permission in the consent popup.',
+    };
+  }
+
+  cachedAccessToken = credential.accessToken;
+  return { user: result.user, accessToken: cachedAccessToken };
 }
 
 export enum OperationType {
