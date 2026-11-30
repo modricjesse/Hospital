@@ -6,6 +6,7 @@ import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from './ui/card';
 import { AudioTranscriber } from './AudioTranscriber';
+import { HospiChainLogo } from './HospiChainLogo';
 import clinicalAtriumImg from '../assets/images/clinical_hospital_atrium_1796063778451.jpg';
 import {
   Thermometer,
@@ -181,9 +182,12 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ onLaunchCall }) =>
         <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-900/75 to-teal-950/55" />
 
         <div className="relative z-10 w-full p-6 sm:p-7 flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div className="space-y-1.5 max-w-2xl">
-            <div className="text-xs font-medium text-teal-300">
-              {currentUser.jurisdiction || 'Hospi-Chain Medical Network'}
+          <div className="space-y-2 max-w-2xl">
+            <div className="flex items-center gap-2.5">
+              <HospiChainLogo size="sm" showWordmark={false} />
+              <span className="text-xs font-medium text-teal-200">
+                {currentUser.jurisdiction || 'Hospi-Chain Medical Network'}
+              </span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
               Welcome, {currentUser.name}

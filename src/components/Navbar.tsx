@@ -3,6 +3,7 @@ import { useHospital } from '../context/HospitalContext';
 import { useTheme } from '../context/ThemeContext';
 import { UserRole } from '../types/hospital';
 import { GmailAssistantModal } from './GmailAssistantModal';
+import { HospiChainLogo } from './HospiChainLogo';
 import {
   Activity,
   Stethoscope,
@@ -140,21 +141,7 @@ export const ClinicalSidebar: React.FC<SidebarProps> = ({
     <div className="flex flex-col h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none">
       {/* Brand Lockup */}
       <div className="h-14 px-5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
-        <div className="flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-lg bg-teal-700 dark:bg-teal-500 flex items-center justify-center text-white dark:text-slate-950 shadow-xs">
-            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.5">
-              <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-            </svg>
-          </div>
-          <div>
-            <div className="font-semibold text-sm tracking-tight text-slate-900 dark:text-white leading-none">
-              Hospi-Chain
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-none">
-              Clinical Health Network
-            </div>
-          </div>
-        </div>
+        <HospiChainLogo size="md" showWordmark showSubtitle />
         <button
           onClick={() => setMobileOpen(false)}
           aria-label="Close navigation menu"
