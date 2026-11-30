@@ -3,33 +3,33 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap text-xs font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 select-none cursor-pointer',
+  'inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40 dark:focus-visible:ring-teal-400/40 disabled:pointer-events-none disabled:opacity-50 select-none cursor-pointer',
   {
     variants: {
       variant: {
         default:
-          'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 hover:bg-zinc-800 dark:hover:bg-white active:bg-zinc-950 dark:active:bg-zinc-200 border border-zinc-900 dark:border-zinc-200 shadow-xs font-semibold',
-        swiss:
-          'bg-rose-600 text-white hover:bg-rose-500 active:bg-rose-700 border border-rose-500 font-semibold tracking-wide uppercase text-[11px]',
+          'bg-slate-900 text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white border border-transparent',
         primary:
-          'bg-teal-600 dark:bg-teal-500 text-white dark:text-slate-950 hover:bg-teal-500 dark:hover:bg-teal-400 active:bg-teal-700 dark:active:bg-teal-600 border border-teal-600 dark:border-teal-400 font-semibold',
+          'bg-teal-700 text-white hover:bg-teal-800 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400 border border-transparent font-medium',
+        swiss:
+          'bg-teal-700 text-white hover:bg-teal-800 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400 border border-transparent font-medium',
         destructive:
-          'bg-red-500/10 dark:bg-red-500/15 text-red-600 dark:text-red-400 border border-red-300 dark:border-red-500/30 hover:bg-red-500/20 active:bg-red-500/30',
+          'bg-red-600 text-white hover:bg-red-700 dark:bg-red-600 dark:text-white dark:hover:bg-red-500 border border-transparent',
         outline:
-          'border border-zinc-300 dark:border-zinc-800 bg-white/80 dark:bg-zinc-950/60 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900 hover:text-zinc-950 dark:hover:text-white hover:border-zinc-400 dark:hover:border-zinc-700',
+          'border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white',
         secondary:
-          'bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-800 hover:text-zinc-950 dark:hover:text-white',
+          'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700/80 hover:bg-slate-200/70 dark:hover:bg-slate-700',
         ghost:
-          'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900 hover:text-zinc-900 dark:hover:text-zinc-100',
+          'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-slate-100',
         link:
-          'text-teal-600 dark:text-teal-400 underline-offset-4 hover:underline p-0 h-auto',
+          'text-teal-700 dark:text-teal-400 underline-offset-4 hover:underline p-0 h-auto',
       },
       size: {
-        default: 'h-9 px-4 py-2 rounded-md',
-        sm: 'h-7 px-2.5 rounded-xs text-[11px]',
-        lg: 'h-11 px-6 rounded-md text-sm',
-        icon: 'h-8 w-8 rounded-md',
-        compact: 'h-6 px-2 text-[10px] rounded-xs font-mono',
+        default: 'h-10 px-4 py-2 rounded-lg text-sm',
+        sm: 'h-9 px-3.5 py-1.5 rounded-lg text-xs',
+        lg: 'h-11 px-6 rounded-lg text-sm',
+        icon: 'h-9 w-9 rounded-lg',
+        compact: 'h-8 px-3 text-xs rounded-md',
       },
     },
     defaultVariants: {

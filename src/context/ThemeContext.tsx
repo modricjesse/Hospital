@@ -12,11 +12,14 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [theme, setThemeState] = useState<Theme>(() => {
-    const saved = localStorage.getItem('hospi_theme');
-    if (saved === 'light' || saved === 'dark') {
-      return saved;
-    }
-    return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    try {
+      const saved = localStorage.getItem('hospi_theme');
+      if (saved === 'light' || saved === 'dark') {
+        return saved;
+      }
+    } catch {}
+    // Default to Crisp Clinical Daylight (light-first)
+    return 'light';
   });
 
   useEffect(() => {
@@ -28,11 +31,13 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       root.classList.add('light');
       root.classList.remove('dark');
     }
-    localStorage.setItem('hospi_theme', theme);
+    try {
+      localStorage.setItem('hospi_theme', theme);
+    } catch {}
   }, [theme]);
 
   const toggleTheme = () => {
-    setThemeState(prev => (prev === 'dark' ? 'light' : 'dark'));
+    setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
   const setTheme = (newTheme: Theme) => {

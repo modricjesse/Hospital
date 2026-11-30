@@ -1,371 +1,456 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from './ui/card';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Button } from './ui/button';
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from './ui/card';
 import { Badge } from './ui/badge';
-import { Alert, AlertTitle, AlertDescription } from './ui/alert';
-import { 
-  Radio, 
-  Mic, 
-  MicOff, 
-  Volume2, 
-  VolumeX, 
-  AlertCircle, 
-  Square,
-  Activity,
-  Terminal,
-  Cpu
+import {
+  Mic,
+  MicOff,
+  PhoneCall,
+  PhoneOff,
+  Volume2,
+  Send,
+  AlertCircle,
+  AudioLines,
+  ShieldCheck,
 } from 'lucide-react';
 
+interface TranscriptEntry {
+  id: string;
+  speaker: 'patient' | 'clinician';
+  text: string;
+  timestamp: number;
+}
+
+function float32ToBase64Pcm16(float32: Float32Array): string {
+  const int16 = new Int16Array(float32.length);
+  for (let i = 0; i < float32.length; i++) {
+    const s = Math.max(-1, Math.min(1, float32[i]));
+    int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+  const bytes = new Uint8Array(int16.buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64Pcm16ToFloat32(base64: string): Float32Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const int16 = new Int16Array(bytes.buffer);
+  const float32 = new Float32Array(int16.length);
+  for (let i = 0; i < int16.length; i++) {
+    float32[i] = int16[i] / 32768;
+  }
+  return float32;
+}
+
 export const LiveVoiceConversation: React.FC = () => {
-  const [isConnected, setIsConnected] = useState<boolean>(false);
-  const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
-  const [isListening, setIsListening] = useState<boolean>(false);
-  const [transcriptHistory, setTranscriptHistory] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<'idle' | 'connecting' | 'live'>('idle');
+  const [isMuted, setIsMuted] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [transcripts, setTranscripts] = useState<TranscriptEntry[]>([]);
+  const [textFollowUp, setTextFollowUp] = useState('');
 
   const wsRef = useRef<WebSocket | null>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const inputAudioContextRef = useRef<AudioContext | null>(null);
-  const scriptProcessorRef = useRef<ScriptProcessorNode | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const inputCtxRef = useRef<AudioContext | null>(null);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const playbackCtxRef = useRef<AudioContext | null>(null);
   const nextStartTimeRef = useRef<number>(0);
+  const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+  const isMutedRef = useRef<boolean>(false);
+  const transcriptEndRef = useRef<HTMLDivElement>(null);
 
-  // Clean up on unmount
   useEffect(() => {
-    return () => {
-      stopLiveSession();
-    };
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
+
+  useEffect(() => {
+    transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [transcripts]);
+
+  const stopQueuedAudio = useCallback(() => {
+    activeSourcesRef.current.forEach((src) => {
+      try {
+        src.stop();
+      } catch {}
+    });
+    activeSourcesRef.current.clear();
+    if (playbackCtxRef.current) {
+      nextStartTimeRef.current = playbackCtxRef.current.currentTime;
+    } else {
+      nextStartTimeRef.current = 0;
+    }
   }, []);
 
-  const startLiveSession = async () => {
-    setError(null);
+  const playPcm24k = useCallback((base64Audio: string) => {
     try {
-      // 1. Initialize AudioContext for 24kHz playback
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      const audioCtx = new AudioCtx({ sampleRate: 24000 });
-      audioContextRef.current = audioCtx;
-      nextStartTimeRef.current = audioCtx.currentTime;
+      if (!playbackCtxRef.current) {
+        playbackCtxRef.current = new AudioContext({ sampleRate: 24000 });
+      }
+      const ctx = playbackCtxRef.current;
+      if (ctx.state === 'suspended') {
+        ctx.resume();
+      }
 
-      // 2. Open WebSocket to server
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/ws/live`;
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
+      const samples = base64Pcm16ToFloat32(base64Audio);
+      const audioBuffer = ctx.createBuffer(1, samples.length, 24000);
+      audioBuffer.getChannelData(0).set(samples);
 
-      ws.onopen = async () => {
-        setIsConnected(true);
-        // 3. Start capturing mic at 16kHz PCM
-        await startMicCapture(ws);
+      const source = ctx.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(ctx.destination);
+
+      const startAt = Math.max(ctx.currentTime, nextStartTimeRef.current);
+      source.start(startAt);
+      nextStartTimeRef.current = startAt + audioBuffer.duration;
+
+      activeSourcesRef.current.add(source);
+      source.onended = () => {
+        activeSourcesRef.current.delete(source);
       };
-
-      ws.onmessage = async (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data.type === 'audio' && data.audio) {
-            setIsSpeaking(true);
-            playAudioChunk(data.audio);
-          } else if (data.type === 'text' && data.text) {
-            setTranscriptHistory(prev => [...prev.slice(-6), data.text]);
-          } else if (data.type === 'interrupted') {
-            setIsSpeaking(false);
-          } else if (data.type === 'error') {
-            setError(data.error);
-          }
-        } catch (err) {
-          console.error('Error handling WebSocket message:', err);
-        }
-      };
-
-      ws.onerror = (err) => {
-        console.error('WebSocket Error:', err);
-        setError('Failed to connect to Live API Voice service.');
-      };
-
-      ws.onclose = () => {
-        setIsConnected(false);
-        setIsSpeaking(false);
-        setIsListening(false);
-      };
-    } catch (err: any) {
-      console.error('Failed to start Live session:', err);
-      setError(err.message || 'Error initializing Live Voice session');
+    } catch (err) {
+      console.error('Playback error:', err);
     }
-  };
+  }, []);
 
-  const startMicCapture = async (ws: WebSocket) => {
+  const appendTranscript = useCallback((speaker: 'patient' | 'clinician', text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    setTranscripts((prev) => {
+      const last = prev[prev.length - 1];
+      if (last && last.speaker === speaker && Date.now() - last.timestamp < 4500) {
+        return [
+          ...prev.slice(0, -1),
+          { ...last, text: `${last.text} ${clean}`.replace(/\s+/g, ' '), timestamp: Date.now() },
+        ];
+      }
+      return [
+        ...prev,
+        { id: `tr-${Date.now()}-${Math.random()}`, speaker, text: clean, timestamp: Date.now() },
+      ];
+    });
+  }, []);
+
+  const endSession = useCallback(() => {
+    stopQueuedAudio();
+
+    if (processorRef.current) {
+      try {
+        processorRef.current.disconnect();
+      } catch {}
+      processorRef.current = null;
+    }
+    if (inputCtxRef.current) {
+      try {
+        inputCtxRef.current.close();
+      } catch {}
+      inputCtxRef.current = null;
+    }
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+    }
+    if (wsRef.current) {
+      try {
+        wsRef.current.close();
+      } catch {}
+      wsRef.current = null;
+    }
+    setAudioLevel(0);
+    setStatus('idle');
+  }, [stopQueuedAudio]);
+
+  useEffect(() => {
+    return () => {
+      endSession();
+      if (playbackCtxRef.current) {
+        try {
+          playbackCtxRef.current.close();
+        } catch {}
+      }
+    };
+  }, [endSession]);
+
+  const startSession = async () => {
+    setErrorMsg(null);
+    setStatus('connecting');
+
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ 
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
-          sampleRate: 16000,
           channelCount: 1,
           echoCancellation: true,
           noiseSuppression: true,
-        }
+          autoGainControl: true,
+        },
       });
-      mediaStreamRef.current = stream;
+      micStreamRef.current = stream;
 
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      const inputCtx = new AudioCtx({ sampleRate: 16000 });
-      inputAudioContextRef.current = inputCtx;
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws/voice-consult`);
+      wsRef.current = ws;
 
-      const source = inputCtx.createMediaStreamSource(stream);
-      const processor = inputCtx.createScriptProcessor(4096, 1, 1);
-      scriptProcessorRef.current = processor;
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'ready') {
+            setStatus('live');
+            // Start microphone streaming once live session is ready
+            const inputCtx = new AudioContext({ sampleRate: 16000 });
+            inputCtxRef.current = inputCtx;
+            const source = inputCtx.createMediaStreamSource(stream);
+            const processor = inputCtx.createScriptProcessor(4096, 1, 1);
+            processorRef.current = processor;
 
-      processor.onaudioprocess = (e) => {
-        if (ws.readyState !== WebSocket.OPEN) return;
-        const inputData = e.inputBuffer.getChannelData(0);
-        
-        // Convert Float32 to Int16 PCM
-        const pcm16 = new Int16Array(inputData.length);
-        for (let i = 0; i < inputData.length; i++) {
-          const s = Math.max(-1, Math.min(1, inputData[i]));
-          pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
-        }
+            processor.onaudioprocess = (audioEvent) => {
+              if (isMutedRef.current || wsRef.current?.readyState !== WebSocket.OPEN) {
+                setAudioLevel(0);
+                return;
+              }
+              const channelData = audioEvent.inputBuffer.getChannelData(0);
+              let sum = 0;
+              for (let i = 0; i < channelData.length; i++) {
+                sum += channelData[i] * channelData[i];
+              }
+              const rms = Math.sqrt(sum / channelData.length);
+              setAudioLevel(Math.min(100, Math.round(rms * 420)));
 
-        // Base64 encode
-        const bytes = new Uint8Array(pcm16.buffer);
-        let binary = '';
-        for (let i = 0; i < bytes.byteLength; i++) {
-          binary += String.fromCharCode(bytes[i]);
-        }
-        const base64Audio = btoa(binary);
+              const base64Audio = float32ToBase64Pcm16(channelData);
+              wsRef.current.send(JSON.stringify({ type: 'audio', audio: base64Audio }));
+            };
 
-        ws.send(JSON.stringify({
-          type: 'audio',
-          audio: base64Audio,
-        }));
+            source.connect(processor);
+            processor.connect(inputCtx.destination);
+          } else if (msg.type === 'audio' && msg.audio) {
+            playPcm24k(msg.audio);
+          } else if (msg.type === 'inputTranscript' && msg.text) {
+            appendTranscript('patient', msg.text);
+          } else if (msg.type === 'outputTranscript' && msg.text) {
+            appendTranscript('clinician', msg.text);
+          } else if (msg.type === 'interrupted') {
+            stopQueuedAudio();
+          } else if (msg.type === 'error') {
+            setErrorMsg(msg.error || 'Voice consultation connection was interrupted.');
+            endSession();
+          } else if (msg.type === 'closed') {
+            endSession();
+          }
+        } catch {}
       };
 
-      source.connect(processor);
-      processor.connect(inputCtx.destination);
-      setIsListening(true);
-    } catch (err: any) {
-      console.error('Mic capture error:', err);
-      setError('Microphone permission required for Live voice conversation.');
+      ws.onerror = () => {
+        setErrorMsg('Unable to reach the live voice consultation service.');
+        endSession();
+      };
+
+      ws.onclose = () => {
+        endSession();
+      };
+    } catch {
+      setErrorMsg('Microphone permission is required to begin a live voice consultation.');
+      endSession();
     }
   };
 
-  const playAudioChunk = (base64Audio: string) => {
-    const ctx = audioContextRef.current;
-    if (!ctx) return;
-
-    const binary = atob(base64Audio);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    const int16 = new Int16Array(bytes.buffer);
-
-    const audioBuffer = ctx.createBuffer(1, int16.length, 24000);
-    const channelData = audioBuffer.getChannelData(0);
-    for (let i = 0; i < int16.length; i++) {
-      channelData[i] = int16[i] / 32768.0;
-    }
-
-    const source = ctx.createBufferSource();
-    source.buffer = audioBuffer;
-    source.connect(ctx.destination);
-
-    const startTime = Math.max(ctx.currentTime, nextStartTimeRef.current);
-    source.start(startTime);
-    nextStartTimeRef.current = startTime + audioBuffer.duration;
-
-    source.onended = () => {
-      if (ctx.currentTime >= nextStartTimeRef.current - 0.05) {
-        setIsSpeaking(false);
-      }
-    };
+  const handleSendText = (e: React.FormEvent) => {
+    e.preventDefault();
+    const msg = textFollowUp.trim();
+    if (!msg || wsRef.current?.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(JSON.stringify({ type: 'text', text: msg }));
+    appendTranscript('patient', msg);
+    setTextFollowUp('');
   };
-
-  const stopLiveSession = () => {
-    if (scriptProcessorRef.current) {
-      scriptProcessorRef.current.disconnect();
-      scriptProcessorRef.current = null;
-    }
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach(t => t.stop());
-      mediaStreamRef.current = null;
-    }
-    if (inputAudioContextRef.current) {
-      inputAudioContextRef.current.close();
-      inputAudioContextRef.current = null;
-    }
-    if (audioContextRef.current) {
-      audioContextRef.current.close();
-      audioContextRef.current = null;
-    }
-    if (wsRef.current) {
-      wsRef.current.close();
-      wsRef.current = null;
-    }
-    setIsConnected(false);
-    setIsSpeaking(false);
-    setIsListening(false);
-  };
-
-  const spokenTopics = [
-    { num: '01', text: 'I have high fever and acute rash on palms after visiting an outbreak district.' },
-    { num: '02', text: 'Explain how my quarantine certificate is verified on Ethereum Sepolia.' },
-    { num: '03', text: 'What barrier nursing protocols are recommended for Lassa fever isolation?' },
-    { num: '04', text: 'How do smart contracts eliminate single points of failure in telemedicine?' },
-  ];
 
   return (
-    <Card className="rounded-sm space-y-6 p-6">
-      
-      {/* Swiss Architectural Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800 pb-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-sm bg-rose-600 text-white font-mono font-bold text-xs">
-            <Radio className="h-5 w-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-base font-bold text-white font-sans">
-                Live Voice Telemedicine Cockpit
-              </h3>
-              <Badge variant="outline" className="font-mono text-[9px]">
-                gemini-3.8-live · DUPLEX
-              </Badge>
-            </div>
-            <p className="text-xs text-zinc-400 font-mono">
-              AUDIO: 16kHz PCM CAPTURE / 24kHz PCM PLAYBACK
-            </p>
-          </div>
-        </div>
-
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          {!isConnected ? (
-            <Button
-              variant="swiss"
-              size="default"
-              onClick={startLiveSession}
-              className="gap-2 font-mono text-xs"
-            >
-              <Mic className="h-4 w-4" />
-              <span>START VOICE CONVERSATION</span>
-            </Button>
-          ) : (
-            <Button
-              variant="destructive"
-              size="default"
-              onClick={stopLiveSession}
-              className="gap-2 font-mono text-xs"
-            >
-              <Square className="h-3.5 w-3.5 fill-current" />
-              <span>DISCONNECT SESSION</span>
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {error && (
-        <Alert variant="destructive">
-          <AlertCircle className="h-4 w-4" />
-          <AlertTitle>Audio Connection Alert</AlertTitle>
-          <AlertDescription className="font-mono text-xs">{error}</AlertDescription>
-        </Alert>
-      )}
-
-      {/* Visualizer & Console Cockpit */}
-      <div className="border border-zinc-800 bg-zinc-950 rounded-sm p-8 flex flex-col items-center justify-center text-center space-y-5">
-        <div className="relative">
-          <div
-            className={`h-28 w-28 rounded-none flex items-center justify-center transition-all border ${
-              isConnected
-                ? isSpeaking
-                  ? 'bg-rose-950/40 border-rose-500 shadow-lg shadow-rose-950/50'
-                  : 'bg-zinc-900 border-rose-500/50'
-                : 'bg-zinc-900 border-zinc-800'
-            }`}
-          >
-            {isConnected ? (
-              isSpeaking ? (
-                <Volume2 className="h-10 w-10 text-rose-400 animate-pulse" />
-              ) : (
-                <Mic className="h-10 w-10 text-zinc-100" />
-              )
-            ) : (
-              <MicOff className="h-10 w-10 text-zinc-600" />
-            )}
-          </div>
-
-          {isConnected && (
-            <span className="absolute -top-1 -right-1 h-3 w-3 bg-rose-500 animate-ping" />
-          )}
-        </div>
-
-        <div>
-          <div className="text-sm font-bold text-white font-mono uppercase tracking-wider">
-            {!isConnected
-              ? '▪ VOICE INTERFACE STANDBY'
-              : isSpeaking
-              ? '▪ GEMINI SYNTHESIZING AUDIO (24kHz)'
-              : isListening
-              ? '▪ LISTENING TO MICROPHONE (16kHz PCM)'
-              : '▪ SESSION ESTABLISHED'}
-          </div>
-          <p className="text-xs text-zinc-400 mt-1 max-w-md font-sans">
-            {!isConnected
-              ? 'Initiate voice link to speak with the real-time Gemini Live AI model.'
-              : 'Speak into your microphone. Converse regarding infectious illnesses, differential diagnosis, and quarantine tracking.'}
+          <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Voice Consult
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+            Conduct a real-time spoken symptom screening with instant audio guidance and live clinical transcription.
           </p>
         </div>
-
-        {/* Audio Wave Simulation */}
-        {isConnected && (
-          <div className="flex items-center gap-1.5 h-8">
-            {[30, 60, 90, 50, 80, 40, 95, 70, 35, 75, 45].map((h, i) => (
-              <span
-                key={i}
-                className="w-1 bg-rose-500 transition-all rounded-none"
-                style={{
-                  height: isSpeaking || isListening ? `${h}%` : '15%',
-                  opacity: isSpeaking || isListening ? 1 : 0.3,
-                }}
-              />
-            ))}
-          </div>
-        )}
-
-        {/* Spoken Topic Prompts in Swiss Grid */}
-        <div className="pt-4 w-full max-w-xl border-t border-zinc-800/80">
-          <div className="text-[10px] text-zinc-500 font-mono uppercase tracking-widest mb-3 text-left">
-            RECOMMENDED CLINICAL QUERIES TO SPEAK:
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-            {spokenTopics.map(topic => (
-              <div 
-                key={topic.num}
-                className="bg-zinc-900 p-2.5 rounded-sm border border-zinc-800 text-left font-mono text-[11px] text-zinc-300 flex items-start gap-2"
-              >
-                <span className="text-rose-500 font-bold">{topic.num}</span>
-                <span className="font-sans text-[11px] text-zinc-300">"{topic.text}"</span>
-              </div>
-            ))}
-          </div>
-        </div>
+        <Badge variant={status === 'live' ? 'verified' : 'secondary'}>
+          {status === 'live'
+            ? 'Consultation Active'
+            : status === 'connecting'
+            ? 'Connecting…'
+            : 'Standby'}
+        </Badge>
       </div>
 
-      {/* Transcript Feed */}
-      {transcriptHistory.length > 0 && (
-        <Card className="rounded-sm">
-          <CardHeader className="p-4 pb-2 border-b border-zinc-800/60">
-            <CardTitle className="text-xs font-mono uppercase tracking-wider text-zinc-400">
-              LIVE CONVERSATION TRANSCRIPT
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-4 space-y-1.5 font-mono text-xs text-zinc-300">
-            {transcriptHistory.map((line, idx) => (
-              <div key={idx} className="bg-zinc-950 p-2.5 rounded-sm border border-zinc-800 text-zinc-300">
-                {line}
-              </div>
-            ))}
-          </CardContent>
-        </Card>
+      {errorMsg && (
+        <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
       )}
 
-    </Card>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Voice Control Console */}
+        <Card className="lg:col-span-5">
+          <CardHeader className="border-b border-slate-100 dark:border-slate-800/80">
+            <CardTitle>Voice Triage Desk</CardTitle>
+            <CardDescription>
+              Speak naturally about fever onset, exposure history, or urgent symptoms.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="pt-6 space-y-6">
+            <div className="flex flex-col items-center justify-center py-6 space-y-5">
+              {/* Calm Acoustic Circle */}
+              <div
+                className={`h-28 w-28 rounded-full flex items-center justify-center border-2 transition-all duration-150 ${
+                  status === 'live'
+                    ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-600 dark:border-teal-400 text-teal-700 dark:text-teal-300'
+                    : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                }`}
+                style={
+                  status === 'live'
+                    ? { boxShadow: `0 0 0 ${Math.min(18, Math.round(audioLevel / 5))}px rgba(15, 118, 110, 0.14)` }
+                    : undefined
+                }
+              >
+                <AudioLines className="h-10 w-10" />
+              </div>
+
+              <div className="text-center space-y-1">
+                <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                  {status === 'live'
+                    ? isMuted
+                      ? 'Microphone Muted'
+                      : 'Listening — Speak Clearly'
+                    : status === 'connecting'
+                    ? 'Establishing Audio Channel…'
+                    : 'Ready to Begin Consultation'}
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs">
+                  {status === 'live'
+                    ? 'You can interrupt at any moment to ask a follow-up question.'
+                    : 'Ensure your microphone and speakers are enabled before connecting.'}
+                </p>
+              </div>
+
+              {/* Input Level Bar */}
+              <div className="w-full max-w-xs h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-teal-600 dark:bg-teal-400 transition-all duration-75"
+                  style={{ width: `${status === 'live' && !isMuted ? Math.max(4, audioLevel) : 0}%` }}
+                />
+              </div>
+
+              <div className="flex items-center gap-3 pt-2">
+                {status === 'idle' ? (
+                  <Button variant="primary" size="lg" onClick={startSession}>
+                    <PhoneCall className="h-4 w-4" />
+                    <span>Start Voice Consult</span>
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      variant={isMuted ? 'destructive' : 'outline'}
+                      onClick={() => setIsMuted((m) => !m)}
+                      disabled={status !== 'live'}
+                    >
+                      {isMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                      <span>{isMuted ? 'Unmute' : 'Mute'}</span>
+                    </Button>
+                    <Button variant="destructive" onClick={endSession}>
+                      <PhoneOff className="h-4 w-4" />
+                      <span>End Consult</span>
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs text-slate-500 dark:text-slate-400">
+              <div className="flex items-center gap-2">
+                <Volume2 className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
+                <span>Full-duplex clinical voice channel with echo cancellation</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
+                <span>For life-threatening emergencies, contact emergency medical services immediately</span>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Live Synchronized Clinical Transcript */}
+        <Card className="lg:col-span-7 flex flex-col h-[520px] overflow-hidden">
+          <CardHeader className="border-b border-slate-100 dark:border-slate-800/80 pb-3">
+            <CardTitle>Live Clinical Transcript</CardTitle>
+            <CardDescription>
+              Real-time speech log captured during your active consultation
+            </CardDescription>
+          </CardHeader>
+
+          <div className="flex-1 overflow-y-auto p-5 space-y-3.5">
+            {transcripts.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-center text-sm text-slate-500 dark:text-slate-400 px-6">
+                <AudioLines className="h-7 w-7 mb-2 text-slate-300 dark:text-slate-600" />
+                <p>
+                  Transcript entries will appear here once you start your voice consultation.
+                </p>
+              </div>
+            ) : (
+              transcripts.map((entry) => {
+                const isPatient = entry.speaker === 'patient';
+                return (
+                  <div
+                    key={entry.id}
+                    className={`flex flex-col ${isPatient ? 'items-end' : 'items-start'}`}
+                  >
+                    <span className="text-[11px] text-slate-400 dark:text-slate-500 mb-1 px-1">
+                      {isPatient ? 'You' : 'Triage Specialist'}
+                    </span>
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                        isPatient
+                          ? 'bg-teal-700 text-white rounded-br-sm'
+                          : 'bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 rounded-bl-sm'
+                      }`}
+                    >
+                      {entry.text}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+            <div ref={transcriptEndRef} />
+          </div>
+
+          <form
+            onSubmit={handleSendText}
+            className="p-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 flex items-center gap-2"
+          >
+            <input
+              type="text"
+              value={textFollowUp}
+              onChange={(e) => setTextFollowUp(e.target.value)}
+              disabled={status !== 'live'}
+              placeholder={
+                status === 'live'
+                  ? 'Type a clarifying note during the voice call…'
+                  : 'Start a voice consult to send messages…'
+              }
+              className="flex-1 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600/25 disabled:opacity-60"
+            />
+            <Button type="submit" variant="primary" size="sm" disabled={status !== 'live' || !textFollowUp.trim()}>
+              <Send className="h-3.5 w-3.5" />
+            </Button>
+          </form>
+        </Card>
+      </div>
+    </div>
   );
 };

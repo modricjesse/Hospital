@@ -1,321 +1,418 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useHospital } from '../context/HospitalContext';
 import { useTheme } from '../context/ThemeContext';
-import { Button } from './ui/button';
-import { Badge } from './ui/badge';
+import { UserRole } from '../types/hospital';
 import { GmailAssistantModal } from './GmailAssistantModal';
-import { 
-  Shield, 
-  ChevronDown,
-  Bot,
-  Radio,
-  LogIn,
-  LogOut,
-  CheckCircle2,
-  FileText,
+import {
   Activity,
-  Layers,
-  Sparkles,
+  Stethoscope,
+  Globe,
+  MessageSquareText,
+  AudioLines,
+  FileCheck2,
+  Mail,
   Sun,
   Moon,
-  Mail
+  LogIn,
+  LogOut,
+  Menu,
+  X,
+  Check,
+  RefreshCw,
+  ChevronDown,
 } from 'lucide-react';
-import { formatAddress } from '../utils/crypto';
 
-interface NavbarProps {
-  activeTab: 'patient' | 'doctor' | 'epidemiology' | 'ledger' | 'chatbot' | 'voice' | 'thesis';
-  setActiveTab: (tab: 'patient' | 'doctor' | 'epidemiology' | 'ledger' | 'chatbot' | 'voice' | 'thesis') => void;
-  openThesisModal: () => void;
+export type WorkspaceTab =
+  | 'patient'
+  | 'doctor'
+  | 'epidemiology'
+  | 'chatbot'
+  | 'voice'
+  | 'ledger';
+
+interface SidebarProps {
+  activeTab: WorkspaceTab;
+  setActiveTab: (tab: WorkspaceTab) => void;
+  mobileOpen: boolean;
+  setMobileOpen: (open: boolean) => void;
+  onOpenDispatch: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, openThesisModal }) => {
-  const { 
-    currentUser, 
-    availableUsers, 
-    switchUser, 
-    isMining,
+const NAV_GROUPS: {
+  label: string;
+  items: { id: WorkspaceTab; label: string; icon: React.ComponentType<{ className?: string }> }[];
+}[] = [
+  {
+    label: 'Clinical Operations',
+    items: [
+      { id: 'patient', label: 'Patient Care', icon: Activity },
+      { id: 'doctor', label: 'Physician Triage', icon: Stethoscope },
+      { id: 'epidemiology', label: 'Outbreak Surveillance', icon: Globe },
+    ],
+  },
+  {
+    label: 'Clinical Support',
+    items: [
+      { id: 'chatbot', label: 'Clinical Desk', icon: MessageSquareText },
+      { id: 'voice', label: 'Voice Consult', icon: AudioLines },
+    ],
+  },
+  {
+    label: 'Records & Governance',
+    items: [{ id: 'ledger', label: 'Audit Ledger', icon: FileCheck2 }],
+  },
+];
+
+const WORKSPACE_LABELS: Record<WorkspaceTab, { title: string; subtitle: string }> = {
+  patient: {
+    title: 'Patient Care',
+    subtitle: 'Symptom intake, telehealth access, clearance pass, and prescriptions',
+  },
+  doctor: {
+    title: 'Physician Triage',
+    subtitle: 'Patient queue management, clinical diagnosis, and medication issuance',
+  },
+  epidemiology: {
+    title: 'Outbreak Surveillance',
+    subtitle: 'Regional outbreak map, hospital routing, and pathogen prevalence analytics',
+  },
+  chatbot: {
+    title: 'Clinical Desk',
+    subtitle: 'Infectious disease reference, medical literature search, and facility lookup',
+  },
+  voice: {
+    title: 'Voice Consult',
+    subtitle: 'Real-time spoken triage guidance with live clinical transcription',
+  },
+  ledger: {
+    title: 'Audit Ledger',
+    subtitle: 'Cryptographic record verification, clinical registry, and integrity checks',
+  },
+};
+
+export const ClinicalSidebar: React.FC<SidebarProps> = ({
+  activeTab,
+  setActiveTab,
+  mobileOpen,
+  setMobileOpen,
+  onOpenDispatch,
+}) => {
+  const {
+    currentUser,
+    switchRole,
     firebaseUser,
     signInWithGoogle,
     signOutFirebase,
+    addToast,
+    intakes,
   } = useHospital();
-  
-  const { theme, toggleTheme } = useTheme();
+  const [roleMenuOpen, setRoleMenuOpen] = useState(false);
 
-  const [userDropdownOpen, setUserDropdownOpen] = useState(false);
-  const [authLoading, setAuthLoading] = useState(false);
-  const [gmailModalOpen, setGmailModalOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const pendingCount = intakes.filter((i) => i.status === 'Pending_Triage').length;
 
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setUserDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  const handleSelectRole = (role: UserRole) => {
+    switchRole(role);
+    setRoleMenuOpen(false);
+    if (role === 'Patient') setActiveTab('patient');
+    else if (role === 'Doctor') setActiveTab('doctor');
+    else if (role === 'HealthOfficer') setActiveTab('epidemiology');
+    else if (role === 'Admin') setActiveTab('ledger');
+  };
 
-  const handleGoogleAuth = async () => {
-    setAuthLoading(true);
+  const handleGoogleSignIn = async () => {
     try {
-      if (firebaseUser) {
-        await signOutFirebase();
-      } else {
-        await signInWithGoogle();
-      }
-    } catch (err) {
-      console.error('Google Auth Failed:', err);
-    } finally {
-      setAuthLoading(false);
+      await signInWithGoogle();
+      addToast({
+        type: 'success',
+        title: 'Signed In',
+        message: 'Your Google account is connected for clinical records and Gmail dispatch.',
+      });
+    } catch (err: any) {
+      addToast({
+        type: 'error',
+        title: 'Sign-In Canceled',
+        message: err?.message || 'Unable to complete Google sign-in.',
+      });
     }
   };
 
-  const navItems = [
-    { id: 'patient' as const, label: 'Patient Portal', num: '01' },
-    { id: 'doctor' as const, label: 'Doctor Triage', num: '02' },
-    { id: 'epidemiology' as const, label: 'Surveillance', num: '03' },
-    { id: 'chatbot' as const, label: 'Gemini AI', num: '04', icon: Bot },
-    { id: 'voice' as const, label: 'Live Voice', num: '05', icon: Radio },
-    { id: 'ledger' as const, label: 'Ledger', num: '06', icon: Layers },
-  ];
-
-  return (
-    <header className="sticky top-0 z-40 w-full border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md transition-colors duration-150">
-      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6">
-        
-        {/* Zone 1: Swiss Architectural Wordmark */}
-        <div className="flex items-center gap-3 shrink-0">
-          <button 
-            onClick={() => setActiveTab('patient')}
-            className="flex items-center gap-2.5 text-left group focus-visible:outline-none cursor-pointer"
-          >
-            <div className="flex h-8 w-8 items-center justify-center rounded-xs bg-rose-600 text-white font-bold shadow-xs ring-1 ring-rose-500">
-              <span className="text-sm font-mono leading-none">✚</span>
+  const sidebarContent = (
+    <div className="flex flex-col h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none">
+      {/* Brand Lockup */}
+      <div className="h-14 px-5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
+        <div className="flex items-center gap-2.5">
+          <div className="h-8 w-8 rounded-lg bg-teal-700 dark:bg-teal-500 flex items-center justify-center text-white dark:text-slate-950 shadow-xs">
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.5">
+              <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+            </svg>
+          </div>
+          <div>
+            <div className="font-semibold text-sm tracking-tight text-slate-900 dark:text-white leading-none">
+              Hospi-Chain
             </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <span className="font-extrabold tracking-tight text-zinc-900 dark:text-white text-sm font-sans">
-                  Hospi<span className="text-rose-500">·</span>Chain
-                </span>
-                <span className="font-mono text-[9px] uppercase tracking-wider text-zinc-600 dark:text-zinc-400 bg-zinc-100 dark:bg-zinc-900 px-1 py-0.2 border border-zinc-200 dark:border-zinc-800 rounded-xs">
-                  v3.4
-                </span>
-              </div>
-              <div className="hidden sm:block font-mono text-[9px] text-zinc-500 dark:text-zinc-400 tracking-wider">
-                COMMUNICABLE DISEASE PROTOCOL
-              </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-none">
+              Clinical Health Network
             </div>
-          </button>
-        </div>
-
-        {/* Zone 2: Navigation Links in Swiss Typographic Grid */}
-        <nav className="hidden lg:flex items-center gap-1 bg-zinc-100 dark:bg-zinc-900/60 p-1 border border-zinc-200 dark:border-zinc-800 rounded-md">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setActiveTab(item.id)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xs text-xs transition-all font-medium select-none cursor-pointer ${
-                  isActive
-                    ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-xs border border-zinc-300 dark:border-zinc-700 font-semibold'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/40'
-                }`}
-              >
-                <span className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500">{item.num}</span>
-                {Icon && <Icon className={`h-3 w-3 ${isActive ? 'text-teal-600 dark:text-teal-400' : 'text-zinc-500 dark:text-zinc-400'}`} />}
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={openThesisModal}
-            className="text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-300 hover:bg-amber-500/10 dark:hover:bg-amber-950/20 text-xs font-mono gap-1 ml-0.5 h-7 px-2 cursor-pointer"
-          >
-            <FileText className="h-3 w-3" />
-            <span>Tech Spec</span>
-          </Button>
-        </nav>
-
-        {/* Zone 3: Actions, Light/Dark Toggle, Auth, Mining & Persona */}
-        <div className="flex items-center gap-2 shrink-0" ref={dropdownRef}>
-          
-          {/* Light / Dark Mode Toggle Button */}
-          <Button
-            variant="outline"
-            size="compact"
-            onClick={toggleTheme}
-            className="h-7.5 w-7.5 p-0 flex items-center justify-center rounded-xs border-zinc-300 dark:border-zinc-800 bg-zinc-100/80 dark:bg-zinc-900/80 text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
-            title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            aria-label="Toggle theme mode"
-          >
-            {theme === 'dark' ? (
-              <Sun className="h-3.5 w-3.5 text-amber-400 transition-transform hover:rotate-45" />
-            ) : (
-              <Moon className="h-3.5 w-3.5 text-indigo-600 transition-transform hover:-rotate-12" />
-            )}
-          </Button>
-
-          {/* Gmail Integration Button */}
-          <Button
-            variant="outline"
-            size="compact"
-            onClick={() => setGmailModalOpen(true)}
-            className="h-7.5 px-2 flex items-center gap-1 rounded-xs border-zinc-300 dark:border-zinc-800 bg-zinc-100/80 dark:bg-zinc-900/80 text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-200 dark:hover:bg-zinc-800 cursor-pointer text-xs"
-            title="Open Gmail Inbox & Dispatcher"
-          >
-            <Mail className="h-3.5 w-3.5 text-red-500" />
-            <span className="hidden md:inline font-mono">Gmail</span>
-          </Button>
-
-          {isMining && (
-            <Badge variant="verified" className="animate-pulse hidden sm:inline-flex text-[10px] py-0">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
-              <span>MINING</span>
-            </Badge>
-          )}
-
-          {/* Firebase Google Auth Button */}
-          <Button
-            variant={firebaseUser ? "secondary" : "outline"}
-            size="sm"
-            onClick={handleGoogleAuth}
-            disabled={authLoading}
-            className="h-7.5 gap-1.5 text-xs font-mono px-2.5 cursor-pointer"
-            title={firebaseUser ? `Signed in as ${firebaseUser.email}. Click to sign out.` : 'Sign in with Google via Firebase Auth'}
-          >
-            {firebaseUser ? (
-              <>
-                <CheckCircle2 className="h-3 w-3 text-emerald-500 shrink-0" />
-                <span className="hidden sm:inline truncate max-w-[80px]">{firebaseUser.email?.split('@')[0]}</span>
-                <span className="sm:hidden">Auth</span>
-                <LogOut className="h-3 w-3 text-zinc-500 ml-0.5" />
-              </>
-            ) : (
-              <>
-                <LogIn className="h-3 w-3 text-zinc-500 dark:text-zinc-400" />
-                <span className="hidden sm:inline">Google Auth</span>
-                <span className="sm:hidden">Login</span>
-              </>
-            )}
-          </Button>
-
-          {/* Persona / Role Switcher Popover */}
-          <div className="relative">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setUserDropdownOpen(!userDropdownOpen)}
-              className="h-7.5 gap-1.5 border-zinc-300 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/80 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs px-2 cursor-pointer"
-            >
-              <div className="flex h-4.5 w-4.5 items-center justify-center rounded-xs bg-zinc-200 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-200 text-[10px] font-mono font-bold border border-zinc-300 dark:border-zinc-700">
-                {currentUser.name.charAt(0)}
-              </div>
-              <Badge variant="secondary" className="text-[9px] uppercase font-mono font-semibold py-0 hidden sm:inline-flex">
-                {currentUser.role}
-              </Badge>
-              <ChevronDown className="h-3 w-3 text-zinc-500 dark:text-zinc-400" />
-            </Button>
-
-            {userDropdownOpen && (
-              <div className="absolute right-0 mt-2 w-72 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 p-2 shadow-xl z-50 animate-in fade-in-50 zoom-in-95 duration-100">
-                <div className="px-2.5 py-1.5 border-b border-zinc-100 dark:border-zinc-800/80 mb-1.5">
-                  <div className="font-mono text-[9px] tracking-widest uppercase text-zinc-500 dark:text-zinc-400">
-                    ACTOR CONTEXT
-                  </div>
-                  <div className="text-[11px] text-zinc-800 dark:text-zinc-300 font-medium">
-                    Select active clinical role
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  {availableUsers.map(user => (
-                    <button
-                      key={user.id}
-                      onClick={() => {
-                        switchUser(user);
-                        setUserDropdownOpen(false);
-                        if (user.role === 'Patient') setActiveTab('patient');
-                        if (user.role === 'Doctor') setActiveTab('doctor');
-                        if (user.role === 'HealthOfficer') setActiveTab('epidemiology');
-                        if (user.role === 'Admin') setActiveTab('ledger');
-                      }}
-                      className={`w-full flex items-center justify-between p-2 rounded-xs text-left transition-colors text-xs border cursor-pointer ${
-                        currentUser.id === user.id
-                          ? 'bg-zinc-100 dark:bg-zinc-900 text-zinc-950 dark:text-white border-zinc-300 dark:border-zinc-700 font-semibold'
-                          : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-900/60'
-                      }`}
-                    >
-                      <div className="truncate pr-2">
-                        <div className="font-medium text-zinc-900 dark:text-zinc-100 truncate flex items-center gap-1.5 text-xs">
-                          <span>{user.name}</span>
-                          {currentUser.id === user.id && (
-                            <span className="text-emerald-500 text-[9px]">●</span>
-                          )}
-                        </div>
-                        <div className="font-mono text-[10px] text-zinc-500 tracking-tight">
-                          {formatAddress(user.walletAddress)}
-                        </div>
-                      </div>
-                      <Badge 
-                        variant={user.role === 'Doctor' ? 'default' : user.role === 'HealthOfficer' ? 'warning' : user.role === 'Admin' ? 'swiss' : 'secondary'}
-                        className="text-[9px] uppercase font-mono py-0"
-                      >
-                        {user.role}
-                      </Badge>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="mt-1.5 pt-1.5 border-t border-zinc-100 dark:border-zinc-800/80">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      openThesisModal();
-                      setUserDropdownOpen(false);
-                    }}
-                    className="w-full text-xs font-mono text-amber-600 dark:text-amber-300 hover:text-amber-700 dark:hover:text-amber-200 justify-center h-7 cursor-pointer"
-                  >
-                    View System Specification
-                  </Button>
-                </div>
-              </div>
-            )}
           </div>
         </div>
-
-      </div>
-
-      {/* Mobile nav bar with Swiss grid styling */}
-      <div className="flex lg:hidden overflow-x-auto border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3 py-1 gap-1 text-xs">
-        {navItems.map((item) => (
-          <button
-            key={item.id}
-            onClick={() => setActiveTab(item.id)}
-            className={`whitespace-nowrap px-2 py-0.5 rounded-xs text-xs font-medium transition-colors cursor-pointer ${
-              activeTab === item.id
-                ? 'bg-zinc-900 dark:bg-zinc-800 text-white font-semibold'
-                : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
         <button
-          onClick={openThesisModal}
-          className="whitespace-nowrap px-2 py-0.5 rounded-xs text-xs font-mono text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-300 cursor-pointer"
+          onClick={() => setMobileOpen(false)}
+          aria-label="Close navigation menu"
+          className="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
         >
-          Tech Spec
+          <X className="h-4 w-4" />
         </button>
       </div>
 
-      <GmailAssistantModal isOpen={gmailModalOpen} onClose={() => setGmailModalOpen(false)} />
+      {/* Navigation Groups */}
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.label} className="space-y-1">
+            <div className="px-3 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              {group.label}
+            </div>
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setMobileOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${
+                        isActive
+                          ? 'text-teal-700 dark:text-teal-400'
+                          : 'text-slate-400 dark:text-slate-500'
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.id === 'doctor' && pendingCount > 0 && (
+                    <span className="px-1.5 py-0.5 text-[11px] font-mono font-medium rounded-md bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 tabular-nums">
+                      {pendingCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+
+        {/* Direct Clinical Dispatch Item */}
+        <div className="space-y-1">
+          <div className="px-3 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            Communications
+          </div>
+          <button
+            onClick={() => {
+              onOpenDispatch();
+              setMobileOpen(false);
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer"
+          >
+            <Mail className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
+            <span>Clinical Dispatch</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Role & Account Footer */}
+      <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5 bg-slate-50/60 dark:bg-slate-950/40 shrink-0">
+        {/* Clinical Perspective Switcher */}
+        <div className="relative">
+          <button
+            onClick={() => setRoleMenuOpen((prev) => !prev)}
+            className="w-full flex items-center gap-2.5 p-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors text-left cursor-pointer"
+          >
+            <div className="h-9 w-9 rounded-full overflow-hidden bg-teal-50 dark:bg-teal-950 border border-slate-200 dark:border-slate-700 shrink-0">
+              {currentUser.avatarUrl ? (
+                <img
+                  src={currentUser.avatarUrl}
+                  alt={currentUser.name}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="h-full w-full flex items-center justify-center text-xs font-semibold text-teal-700 dark:text-teal-300">
+                  {currentUser.name.charAt(0)}
+                </div>
+              )}
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                {currentUser.name}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {currentUser.role === 'HealthOfficer' ? 'Public Health Officer' : currentUser.role}
+              </div>
+            </div>
+            <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+          </button>
+
+          {roleMenuOpen && (
+            <div className="absolute bottom-full left-0 right-0 mb-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-1.5 z-30">
+              <div className="px-2.5 py-1 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                Switch Clinical Role
+              </div>
+              {(
+                [
+                  { role: 'Patient', label: 'Patient Care View' },
+                  { role: 'Doctor', label: 'Attending Physician' },
+                  { role: 'HealthOfficer', label: 'Public Health Officer' },
+                  { role: 'Admin', label: 'Records Administrator' },
+                ] as { role: UserRole; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.role}
+                  onClick={() => handleSelectRole(opt.role)}
+                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    currentUser.role === opt.role
+                      ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  {currentUser.role === opt.role && <Check className="h-3.5 w-3.5" />}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Google Auth Button */}
+        {firebaseUser ? (
+          <div className="flex items-center justify-between px-2 py-1 text-xs">
+            <span className="text-slate-500 dark:text-slate-400 truncate max-w-[160px]" title={firebaseUser.email || ''}>
+              {firebaseUser.email}
+            </span>
+            <button
+              onClick={signOutFirebase}
+              className="text-slate-600 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 inline-flex items-center gap-1 font-medium cursor-pointer shrink-0"
+              title="Sign out"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Sign out</span>
+            </button>
+          </div>
+        ) : (
+          <button
+            onClick={handleGoogleSignIn}
+            className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            <LogIn className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+            <span>Sign in with Google</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      {/* Desktop Fixed Sidebar */}
+      <aside className="hidden lg:block w-[260px] shrink-0 h-screen sticky top-0">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile Slide-Over Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs"
+            onClick={() => setMobileOpen(false)}
+          />
+          <div className="relative w-[272px] max-w-[85vw] h-full z-10 shadow-2xl">
+            {sidebarContent}
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+interface TopHeaderProps {
+  activeTab: WorkspaceTab;
+  onOpenMobileMenu: () => void;
+  onOpenDispatch: () => void;
+}
+
+export const ClinicalHeader: React.FC<TopHeaderProps> = ({
+  activeTab,
+  onOpenMobileMenu,
+  onOpenDispatch,
+}) => {
+  const { theme, toggleTheme } = useTheme();
+  const { recordSyncStatus, syncRecords } = useHospital();
+  const meta = WORKSPACE_LABELS[activeTab];
+
+  return (
+    <header className="h-14 sticky top-0 z-30 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-4">
+      <div className="flex items-center gap-3 min-w-0">
+        <button
+          onClick={onOpenMobileMenu}
+          aria-label="Open navigation menu"
+          className="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+        >
+          <Menu className="h-5 w-5" />
+        </button>
+
+        <div className="min-w-0 flex items-center gap-2 text-sm">
+          <span className="text-slate-400 dark:text-slate-500 hidden sm:inline">Hospi-Chain</span>
+          <span className="text-slate-300 dark:text-slate-700 hidden sm:inline">/</span>
+          <h1 className="font-semibold text-slate-900 dark:text-white truncate">{meta.title}</h1>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 shrink-0">
+        {/* Subtle Clinical Record Commit Confirmation */}
+        <button
+          onClick={syncRecords}
+          className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          title="Synchronize patient records"
+        >
+          {recordSyncStatus === 'saving' ? (
+            <>
+              <RefreshCw className="h-3.5 w-3.5 animate-spin text-teal-600 dark:text-teal-400" />
+              <span>Saving…</span>
+            </>
+          ) : (
+            <>
+              <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>Records saved</span>
+            </>
+          )}
+        </button>
+
+        <button
+          onClick={onOpenDispatch}
+          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+        >
+          <Mail className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+          <span className="hidden sm:inline">Dispatch</span>
+        </button>
+
+        <button
+          onClick={toggleTheme}
+          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+        >
+          {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+        </button>
+      </div>
     </header>
   );
 };
+
+// Re-export GmailAssistantModal for App shell
+export { GmailAssistantModal };

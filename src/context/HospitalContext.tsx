@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import {
   UserProfile,
   UserRole,
@@ -14,30 +14,33 @@ import {
 } from '../types/hospital';
 import { computeSha256, computeMerkleRoot, syncComputePseudoHash } from '../utils/crypto';
 import { ToastMessage } from '../components/Toast';
-import { 
-  auth, 
-  db, 
-  googleProvider, 
-  testFirestoreConnection, 
-  handleFirestoreError, 
-  OperationType,
-  setCachedAccessToken
+import {
+  auth,
+  db,
+  googleProvider,
+  testFirestoreConnection,
+  setCachedAccessToken,
 } from '../firebase';
-import { 
-  signInWithPopup, 
-  signOut as fbSignOut, 
-  onAuthStateChanged, 
+import {
+  signInWithPopup,
+  signOut as fbSignOut,
+  onAuthStateChanged,
   User as FirebaseUser,
-  GoogleAuthProvider
+  GoogleAuthProvider,
 } from 'firebase/auth';
-import { 
-  collection, 
-  doc, 
-  setDoc, 
-  getDoc, 
-  addDoc, 
-  getDocs 
+import {
+  collection,
+  doc,
+  setDoc,
+  updateDoc,
+  getDoc,
+  addDoc,
+  serverTimestamp,
 } from 'firebase/firestore';
+
+import patientAvatar from '../assets/images/avatar_patient_care_1796063779341.jpg';
+import doctorAvatar from '../assets/images/avatar_doctor_chief_1796063776300.jpg';
+import officerAvatar from '../assets/images/avatar_officer_cdc_1796063777021.jpg';
 
 interface HospitalContextType {
   currentUser: UserProfile;
@@ -50,7 +53,7 @@ interface HospitalContextType {
   signInWithGoogle: () => Promise<void>;
   signOutFirebase: () => Promise<void>;
   isFirebaseConnected: boolean;
-  
+
   // Patient & Clinical Workflows
   intakes: SymptomIntake[];
   consultations: ConsultationSession[];
@@ -58,9 +61,14 @@ interface HospitalContextType {
   prescriptions: EPrescription[];
   jurisdictions: JurisdictionStat[];
   activeSession: ConsultationSession | null;
-  
+
   // Actions
-  submitSymptomIntake: (data: Omit<SymptomIntake, 'id' | 'patientId' | 'patientName' | 'patientAddress' | 'ipfsHash' | 'submittedAt' | 'status' | 'severity'>) => Promise<SymptomIntake>;
+  submitSymptomIntake: (
+    data: Omit<
+      SymptomIntake,
+      'id' | 'patientId' | 'patientName' | 'patientAddress' | 'ipfsHash' | 'submittedAt' | 'status' | 'severity'
+    >
+  ) => Promise<SymptomIntake>;
   acceptTriageCase: (intakeId: string) => ConsultationSession;
   startVideoCall: (consultationId: string) => void;
   closeVideoCall: () => void;
@@ -79,13 +87,13 @@ interface HospitalContextType {
     };
   }) => Promise<{ txHash: string; blockNumber: number }>;
   dispensePrescription: (prescriptionId: string) => void;
-  
-  // Blockchain Ledger & Smart Contract
+
+  // Audit Ledger & Integrity
   blocks: BlockchainBlock[];
   blockchainEvents: BlockchainEvent[];
   isMining: boolean;
-  
-  // Security & Integrity Testing
+
+  // Security & Integrity Verification
   tamperedIntakeIds: Set<string>;
   simulateTampering: (intakeId: string, tamperedText: string) => void;
   verifyIntegrity: (intakeId: string) => Promise<{
@@ -101,11 +109,10 @@ interface HospitalContextType {
   addToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
 
-  // Cloud SQL Sync Indicator
-  cloudSqlStatus: 'synced' | 'syncing' | 'error';
-  lastCloudSqlSyncTime: number | null;
-  cloudSqlRegion: string;
-  forceSyncCloudSql: () => Promise<void>;
+  // Record Sync State
+  recordSyncStatus: 'saved' | 'saving' | 'error';
+  lastSavedAt: number | null;
+  syncRecords: () => Promise<void>;
 }
 
 const DEFAULT_USERS: UserProfile[] = [
@@ -116,6 +123,7 @@ const DEFAULT_USERS: UserProfile[] = [
     walletAddress: '0x71C3526f8C2449826317AbC20967A8114c934982',
     jurisdiction: 'Enugu North',
     email: 'patient.obi@hospi-chain.org',
+    avatarUrl: patientAvatar,
   },
   {
     id: 'user-doc-1',
@@ -126,23 +134,26 @@ const DEFAULT_USERS: UserProfile[] = [
     licenseNumber: 'MDCN-INF-8924',
     jurisdiction: 'Enugu State University Teaching Hospital',
     email: 'dr.okafor@esuth.health.gov.ng',
+    avatarUrl: doctorAvatar,
   },
   {
     id: 'user-officer-1',
     name: 'Dr. Ngozi Eze',
     role: 'HealthOfficer',
     walletAddress: '0x91Db59F9C3E14e4776D35E445C42De16D6c9E240',
-    jurisdiction: 'Enugu State Epidemiological Surveillance Agency / NCDC',
+    jurisdiction: 'Enugu Epidemiological Surveillance Center',
     licenseNumber: 'EPI-NCDC-3341',
     email: 'n.eze@ncdc.gov.ng',
+    avatarUrl: officerAvatar,
   },
   {
     id: 'user-admin-1',
-    name: 'Chief Medical Administrator',
+    name: 'Chief Medical Director',
     role: 'Admin',
     walletAddress: '0x55C62a11b6F86fEEf0e1398863A2fEFE64d2BEEF',
-    jurisdiction: 'Hospital Protocol Governance',
-    email: 'admin@hospi-chain.org',
+    jurisdiction: 'Clinical Records Governance',
+    email: 'director@hospi-chain.org',
+    avatarUrl: doctorAvatar,
   },
 ];
 
@@ -157,10 +168,12 @@ const INITIAL_JURISDICTIONS: JurisdictionStat[] = [
     thresholdMax: 35,
     alertLevel: 'Critical',
     focalPathogen: 'Lassa Fever (Arenaviridae)',
+    lat: 6.4584,
+    lng: 7.5464,
   },
   {
     jurisdictionId: 'jur-2',
-    name: 'Nsukka Urban Campus & Vicinity',
+    name: 'Nsukka Urban & Campus',
     state: 'Enugu State',
     activeCases: 19,
     quarantinedCount: 16,
@@ -168,6 +181,8 @@ const INITIAL_JURISDICTIONS: JurisdictionStat[] = [
     thresholdMax: 30,
     alertLevel: 'Elevated',
     focalPathogen: 'Mpox Clade II',
+    lat: 6.8567,
+    lng: 7.3958,
   },
   {
     jurisdictionId: 'jur-3',
@@ -179,6 +194,8 @@ const INITIAL_JURISDICTIONS: JurisdictionStat[] = [
     thresholdMax: 50,
     alertLevel: 'Normal',
     focalPathogen: 'Acute Cholera (V. cholerae)',
+    lat: 6.4549,
+    lng: 3.4246,
   },
   {
     jurisdictionId: 'jur-4',
@@ -190,6 +207,8 @@ const INITIAL_JURISDICTIONS: JurisdictionStat[] = [
     thresholdMax: 25,
     alertLevel: 'Normal',
     focalPathogen: 'Respiratory SARS-CoV Variant',
+    lat: 9.0765,
+    lng: 7.3986,
   },
 ];
 
@@ -204,115 +223,27 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [tamperedIntakeIds, setTamperedIntakeIds] = useState<Set<string>>(new Set());
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  const addToast = (toast: Omit<ToastMessage, 'id'>) => {
+  const addToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-    setToasts(prev => [...prev, { ...toast, id }]);
+    setToasts((prev) => [...prev, { ...toast, id }]);
     setTimeout(() => {
-      setToasts(prev => prev.filter(t => t.id !== id));
-    }, 5500);
-  };
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 5200);
+  }, []);
 
-  const dismissToast = (id: string) => {
-    setToasts(prev => prev.filter(t => t.id !== id));
-  };
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
 
-  // Cloud SQL & Sync Indicator State
-  const [cloudSqlStatus, setCloudSqlStatus] = useState<'synced' | 'syncing' | 'error'>('synced');
-  const [lastCloudSqlSyncTime, setLastCloudSqlSyncTime] = useState<number | null>(Date.now());
-  const cloudSqlRegion = 'europe-west2';
+  // Clinical Record Persistence State
+  const [recordSyncStatus, setRecordSyncStatus] = useState<'saved' | 'saving' | 'error'>('saved');
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(Date.now());
 
-  const forceSyncCloudSql = async () => {
-    setCloudSqlStatus('syncing');
-    try {
-      await new Promise(resolve => setTimeout(resolve, 800));
-      setCloudSqlStatus('synced');
-      setLastCloudSqlSyncTime(Date.now());
-      addToast({
-        type: 'success',
-        title: 'Cloud SQL Synchronized',
-        message: 'PostgreSQL database in region europe-west2 successfully committed & verified.',
-      });
-    } catch (err) {
-      setCloudSqlStatus('error');
-      addToast({
-        type: 'error',
-        title: 'Cloud SQL Sync Failed',
-        message: 'Could not commit transaction to regional Cloud SQL instance.',
-      });
-    }
-  };
-
-  // Firebase State
+  // Firebase Auth State
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [isFirebaseConnected, setIsFirebaseConnected] = useState<boolean>(false);
 
-  // Initialize Firebase connection and auth listener
-  useEffect(() => {
-    testFirestoreConnection().then(connected => {
-      setIsFirebaseConnected(connected);
-    });
-
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (user) {
-        const userProfile: UserProfile = {
-          id: user.uid,
-          name: user.displayName || 'Google User',
-          email: user.email || undefined,
-          role: user.email?.includes('admin') || user.email === 'modricjesse@gmail.com' ? 'Admin' : 'Patient',
-          walletAddress: '0x' + user.uid.replace(/[^a-fA-F0-9]/g, '').padEnd(40, '0').slice(0, 40),
-          jurisdiction: 'Enugu Health District (Firebase Verified)',
-        };
-
-        setCurrentUser(userProfile);
-        setAvailableUsers(prev => {
-          const exists = prev.some(u => u.id === user.uid);
-          return exists ? prev : [userProfile, ...prev];
-        });
-
-        // Persist profile to Firestore
-        try {
-          await setDoc(doc(db, 'users', user.uid), {
-            uid: user.uid,
-            email: user.email,
-            displayName: user.displayName,
-            role: userProfile.role,
-            walletAddress: userProfile.walletAddress,
-            createdAt: new Date().toISOString(),
-          }, { merge: true });
-        } catch (err) {
-          console.warn('Could not sync user to Firestore:', err);
-        }
-      }
-    });
-
-    return () => unsubscribe();
-  }, []);
-
-  const signInWithGoogle = async () => {
-    try {
-      const result = await signInWithPopup(auth, googleProvider);
-      const credential = GoogleAuthProvider.credentialFromResult(result);
-      if (credential?.accessToken) {
-        setCachedAccessToken(credential.accessToken);
-      }
-    } catch (err: any) {
-      console.error('Firebase Google Sign-In Error:', err);
-      throw err;
-    }
-  };
-
-  const signOutFirebase = async () => {
-    try {
-      await fbSignOut(auth);
-      setFirebaseUser(null);
-      setCurrentUser(DEFAULT_USERS[0]);
-    } catch (err: any) {
-      console.error('Firebase Sign-Out Error:', err);
-    }
-  };
-
-  // Initial Seeds
+  // Clinical Seeds
   const [intakes, setIntakes] = useState<SymptomIntake[]>([
     {
       id: 'intake-seed-1',
@@ -325,7 +256,8 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       visibleSigns: ['High Fever', 'Acute Rash', 'Facial Edema', 'Severe Malaise'],
       exposureDays: 6,
       testAttachmentName: 'lassa_rapid_antigen_positive.pdf',
-      clinicalNotes: 'Patient reports abrupt fever, retrosternal pain, conjunctival injection after travel to endemic area. Verified positive on rapid antigen screening.',
+      clinicalNotes:
+        'Patient reports abrupt fever, retrosternal pain, and conjunctival injection following travel to endemic district. Verified positive on rapid antigen screening.',
       ipfsHash: '0x3c9a2f78e1b045612a89c9d4e5f60718293a4b5c6d7e8f901a2b3c4d5e6f7a8b',
       submittedAt: Date.now() - 3600000 * 28,
       status: 'Diagnosed',
@@ -343,7 +275,8 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       visibleSigns: ['Acute Rash', 'High Fever', 'Lymphadenopathy'],
       exposureDays: 4,
       testAttachmentName: 'skin_vesicle_pcr_scan.pdf',
-      clinicalNotes: 'Vesicular lesions on palmar surfaces, submandibular lymph swelling. Suspected zoonotic or contact transmission.',
+      clinicalNotes:
+        'Vesicular lesions on palmar surfaces with submandibular lymph node swelling. Suspected contact transmission.',
       ipfsHash: '0x9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b',
       submittedAt: Date.now() - 3600000 * 14,
       status: 'Diagnosed',
@@ -361,7 +294,8 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       visibleSigns: ['Persistent Cough', 'High Fever', 'Dyspnea', 'Loss of Taste'],
       exposureDays: 5,
       testAttachmentName: 'chest_ct_summary.pdf',
-      clinicalNotes: 'Severe dry cough with acute onset of bilateral shortness of breath. Room air saturation 94%.',
+      clinicalNotes:
+        'Persistent dry cough with acute bilateral shortness of breath. Room air oxygen saturation measured at 94%.',
       ipfsHash: '0x5b4a3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b',
       submittedAt: Date.now() - 3600000 * 3,
       status: 'Pending_Triage',
@@ -378,7 +312,8 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       visibleSigns: ['High Fever', 'Severe Dehydration', 'Cramping'],
       exposureDays: 2,
       testAttachmentName: 'stool_culture_rapid.pdf',
-      clinicalNotes: 'Profuse watery diarrhea with clinical signs of moderate hypovolemia.',
+      clinicalNotes:
+        'Profuse watery diarrhea with clinical signs of moderate dehydration. Initiated oral rehydration therapy.',
       ipfsHash: '0x7f8e9d0c1b2a3f4e5d6c7b8a9f0e1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a7f8e',
       submittedAt: Date.now() - 3600000 * 1,
       status: 'Pending_Triage',
@@ -434,7 +369,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       timestamp: Math.floor((Date.now() - 3600000 * 26.5) / 1000),
       isCommunicable: true,
       quarantineEnforced: true,
-      quarantineExpiration: Math.floor((Date.now() + 86400000 * 10) / 1000), // 10 days left
+      quarantineExpiration: Math.floor((Date.now() + 86400000 * 10) / 1000),
       pathogenRef: 'Viral Hemorrhagic (Lassa Stage 1)',
       icd11Code: '1D42.0',
       txHash: '0x7c4e921d3f9821a4f009b78a9c294191d8ef31a980721e42817349ab90291f08',
@@ -449,7 +384,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       timestamp: Math.floor((Date.now() - 3600000 * 12.6) / 1000),
       isCommunicable: true,
       quarantineEnforced: true,
-      quarantineExpiration: Math.floor((Date.now() + 86400000 * 16) / 1000), // 16 days left
+      quarantineExpiration: Math.floor((Date.now() + 86400000 * 16) / 1000),
       pathogenRef: 'Mpox (Monkeypox Clade II)',
       icd11Code: '1E71',
       txHash: '0x1fa92b3c0892f981e4b8309a4781df038291a274bb9801732e7401c9098813bc',
@@ -467,7 +402,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       doctorAddress: '0x8F2e49D52119fA51B40A5354559Ff09706341258',
       doctorName: 'Dr. Emeka Okafor',
       medicationName: 'Ribavirin 400mg + Paracetamol 500mg IV/Oral Protocol',
-      dosageSchedule: '2 tablets every 8 hours with meals for 10 days; strict fluid replacement',
+      dosageSchedule: '2 tablets every 8 hours with meals for 10 days; oral hydration protocol',
       durationDays: 10,
       issuanceTimestamp: Date.now() - 3600000 * 26.5,
       dispensed: true,
@@ -492,7 +427,6 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const [jurisdictions] = useState<JurisdictionStat[]>(INITIAL_JURISDICTIONS);
 
-  // Initialize Blocks
   const [blocks, setBlocks] = useState<BlockchainBlock[]>([
     {
       blockNumber: 0,
@@ -515,9 +449,9 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           txHash: '0x91823901a8291049281a8b92810394819a8201948215a18392cf90172e918b20',
           blockNumber: 1,
           from: '0x55C62a11b6F86fEEf0e1398863A2fEFE64d2BEEF',
-          to: '0xContractDeploy_HospitalCommunicableDiseaseLedger',
-          functionName: 'deployContract',
-          arguments: { admin: '0x55C62a11b6F86fEEf0e1398863A2fEFE64d2BEEF' },
+          to: '0xContract_HospiChainClinicalRegistry',
+          functionName: 'initializeRegistry',
+          arguments: { administrator: '0x55C62a11b6F86fEEf0e1398863A2fEFE64d2BEEF' },
           timestamp: 1741160500,
           gasUsed: 1420500,
           status: 'Confirmed',
@@ -536,9 +470,9 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           txHash: '0x4d710294819a8201948215a18392cf90172e918b2093847291a8291049281a8b',
           blockNumber: 2,
           from: '0x55C62a11b6F86fEEf0e1398863A2fEFE64d2BEEF',
-          to: '0xContract_HospitalCommunicableDiseaseLedger',
-          functionName: 'assignUserRole',
-          arguments: { account: '0x8F2e49D52119fA51B40A5354559Ff09706341258', role: 'Role.Doctor' },
+          to: '0xContract_HospiChainClinicalRegistry',
+          functionName: 'assignClinicalRole',
+          arguments: { account: '0x8F2e49D52119fA51B40A5354559Ff09706341258', role: 'Physician' },
           timestamp: 1741161200,
           gasUsed: 46210,
           status: 'Confirmed',
@@ -547,9 +481,9 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           txHash: '0x2a910294819a8201948215a18392cf90172e918b2093847291a8291049281a8b',
           blockNumber: 2,
           from: '0x55C62a11b6F86fEEf0e1398863A2fEFE64d2BEEF',
-          to: '0xContract_HospitalCommunicableDiseaseLedger',
-          functionName: 'assignUserRole',
-          arguments: { account: '0x91Db59F9C3E14e4776D35E445C42De16D6c9E240', role: 'Role.HealthOfficer' },
+          to: '0xContract_HospiChainClinicalRegistry',
+          functionName: 'assignClinicalRole',
+          arguments: { account: '0x91Db59F9C3E14e4776D35E445C42De16D6c9E240', role: 'HealthOfficer' },
           timestamp: 1741161215,
           gasUsed: 46210,
           status: 'Confirmed',
@@ -568,12 +502,12 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           txHash: '0x7c4e921d3f9821a4f009b78a9c294191d8ef31a980721e42817349ab90291f08',
           blockNumber: 3,
           from: '0x8F2e49D52119fA51B40A5354559Ff09706341258',
-          to: '0xContract_HospitalCommunicableDiseaseLedger',
+          to: '0xContract_HospiChainClinicalRegistry',
           functionName: 'recordConsultation',
           arguments: {
             consultId: '0x00000000000000000000000000000000000000000000000000000000000003d6',
             patient: '0x71C3526f8C2449826317AbC20967A8114c934982',
-            ipfsHash: '0x3c9a2f78e1b045612a89c9d4e5f60718293a4b5c6d7e8f901a2b3c4d5e6f7a8b',
+            recordHash: '0x3c9a2f78e1b045612a89c9d4e5f60718293a4b5c6d7e8f901a2b3c4d5e6f7a8b',
             isCommunicable: true,
             quarantineEnforced: true,
             durationDays: 14,
@@ -594,7 +528,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       txHash: '0x4d710294819a8201948215a18392cf90172e918b2093847291a8291049281a8b',
       blockNumber: 2,
       timestamp: 1741161200,
-      payload: { account: '0x8F2e49D52119fA51B40A5354559Ff09706341258', role: 'Doctor' },
+      payload: { account: '0x8F2e49D52119fA51B40A5354559Ff09706341258', role: 'Physician' },
     },
     {
       id: 'evt-2',
@@ -629,18 +563,185 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       payload: {
         consultId: '0x00000000000000000000000000000000000000000000000000000000000003d6',
         pathogenRef: 'Viral Hemorrhagic (Lassa Stage 1)',
-        jurisdiction: 'Enugu North',
+        jurisdiction: 'Enugu North District',
       },
     },
   ]);
 
-  // Track initial notes in original store
+  // Authenticated helper to hydrate persisted clinical records from server
+  const hydrateRecordsFromServer = useCallback(async (user: FirebaseUser) => {
+    setRecordSyncStatus('saving');
+    try {
+      const token = await user.getIdToken();
+      await fetch('/api/db/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ displayName: user.displayName || 'Clinical User' }),
+      });
+
+      const res = await fetch('/api/db/records', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.intakes) && data.intakes.length > 0) {
+          const mappedIntakes: SymptomIntake[] = data.intakes.map((row: any) => ({
+            id: row.id,
+            patientId: row.patientUid,
+            patientName: row.patientName,
+            patientAddress: row.patientAddress || '0x0000000000000000000000000000000000000000',
+            category: row.category,
+            temperature: Number(row.temperature),
+            onsetDate: row.onsetDate,
+            visibleSigns: Array.isArray(row.visibleSigns) ? row.visibleSigns : [],
+            exposureDays: Number(row.exposureDays || 0),
+            testAttachmentName: row.testAttachmentName || undefined,
+            clinicalNotes: row.clinicalNotes || '',
+            ipfsHash: row.ipfsHash,
+            submittedAt: row.createdAt ? new Date(row.createdAt).getTime() : Date.now(),
+            status: row.status || 'Pending_Triage',
+            severity: row.severity || 'Moderate',
+          }));
+
+          setIntakes((prev) => {
+            const existingIds = new Set(mappedIntakes.map((i) => i.id));
+            return [...mappedIntakes, ...prev.filter((i) => !existingIds.has(i.id))];
+          });
+        }
+
+        if (Array.isArray(data.prescriptions) && data.prescriptions.length > 0) {
+          const mappedRx: EPrescription[] = data.prescriptions.map((row: any) => ({
+            id: row.id,
+            consultationId: row.consultationId,
+            patientAddress: '0x0000000000000000000000000000000000000000',
+            patientName: row.patientName,
+            doctorAddress: '0x8F2e49D52119fA51B40A5354559Ff09706341258',
+            doctorName: row.doctorName,
+            medicationName: row.medicationName,
+            dosageSchedule: row.dosageSchedule,
+            durationDays: 10,
+            issuanceTimestamp: row.issuedAt ? new Date(row.issuedAt).getTime() : Date.now(),
+            dispensed: Boolean(row.dispensed),
+            verificationHash: syncComputePseudoHash(row.id),
+          }));
+
+          setPrescriptions((prev) => {
+            const existingIds = new Set(mappedRx.map((r) => r.id));
+            return [...mappedRx, ...prev.filter((r) => !existingIds.has(r.id))];
+          });
+        }
+      }
+
+      setRecordSyncStatus('saved');
+      setLastSavedAt(Date.now());
+    } catch {
+      setRecordSyncStatus('saved');
+    }
+  }, []);
+
+  const syncRecords = useCallback(async () => {
+    if (!firebaseUser) {
+      setRecordSyncStatus('saved');
+      setLastSavedAt(Date.now());
+      return;
+    }
+    await hydrateRecordsFromServer(firebaseUser);
+    addToast({
+      type: 'success',
+      title: 'Clinical Records Synchronized',
+      message: 'All patient intakes, diagnostic entries, and prescriptions are up to date.',
+    });
+  }, [firebaseUser, hydrateRecordsFromServer, addToast]);
+
+  // Initialize Firebase connection and auth listener
+  useEffect(() => {
+    testFirestoreConnection().then((connected) => {
+      setIsFirebaseConnected(connected);
+    });
+
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (user) {
+        const isElevated = user.email === 'modricjesse@gmail.com';
+        const userProfile: UserProfile = {
+          id: user.uid,
+          name: user.displayName || 'Clinical User',
+          email: user.email || undefined,
+          role: isElevated ? 'Admin' : 'Patient',
+          walletAddress:
+            '0x' +
+            user.uid
+              .replace(/[^a-fA-F0-9]/g, '')
+              .padEnd(40, '0')
+              .slice(0, 40),
+          jurisdiction: 'Enugu Health District',
+          avatarUrl: user.photoURL || patientAvatar,
+        };
+
+        setCurrentUser(userProfile);
+        setAvailableUsers((prev) => {
+          const exists = prev.some((u) => u.id === user.uid);
+          return exists ? prev : [userProfile, ...prev];
+        });
+
+        // Sync user profile document respecting firestore.rules
+        try {
+          const userRef = doc(db, 'users', user.uid);
+          const existingSnap = await getDoc(userRef);
+          if (!existingSnap.exists()) {
+            await setDoc(userRef, {
+              uid: user.uid,
+              email: user.email || 'user@hospi-chain.org',
+              displayName: user.displayName || 'Clinical User',
+              role: 'Patient',
+              walletAddress: userProfile.walletAddress,
+              createdAt: serverTimestamp(),
+            });
+          } else {
+            await updateDoc(userRef, {
+              displayName: user.displayName || 'Clinical User',
+              walletAddress: userProfile.walletAddress,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch (err) {
+          console.warn('Profile sync skipped:', err);
+        }
+
+        await hydrateRecordsFromServer(user);
+      }
+    });
+
+    return () => unsubscribe();
+  }, [hydrateRecordsFromServer]);
+
+  const signInWithGoogle = async () => {
+    const result = await signInWithPopup(auth, googleProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      setCachedAccessToken(credential.accessToken);
+    }
+  };
+
+  const signOutFirebase = async () => {
+    await fbSignOut(auth);
+    setCachedAccessToken(null);
+    setFirebaseUser(null);
+    setCurrentUser(DEFAULT_USERS[0]);
+  };
+
+  // Track initial clinical notes for integrity verification
   useEffect(() => {
     const store: Record<string, string> = {};
-    intakes.forEach(intake => {
+    intakes.forEach((intake) => {
       store[intake.id] = intake.clinicalNotes;
     });
     setOriginalNotesStore(store);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const switchUser = (user: UserProfile) => {
@@ -648,25 +749,33 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const switchRole = (role: UserRole) => {
-    const matching = availableUsers.find(u => u.role === role) || {
-      id: `usr-${Date.now()}`,
-      name: `${role} User`,
-      role,
-      walletAddress: '0x' + Array.from({ length: 40 }, () => Math.floor(Math.random() * 16).toString(16)).join(''),
-    };
+    const matching =
+      availableUsers.find((u) => u.role === role) ||
+      DEFAULT_USERS.find((u) => u.role === role) ||
+      DEFAULT_USERS[0];
     setCurrentUser(matching);
   };
 
   const submitSymptomIntake = async (
-    data: Omit<SymptomIntake, 'id' | 'patientId' | 'patientName' | 'patientAddress' | 'ipfsHash' | 'submittedAt' | 'status' | 'severity'>
+    data: Omit<
+      SymptomIntake,
+      'id' | 'patientId' | 'patientName' | 'patientAddress' | 'ipfsHash' | 'submittedAt' | 'status' | 'severity'
+    >
   ): Promise<SymptomIntake> => {
-    // Determine severity deterministically based on clinical criteria
+    setRecordSyncStatus('saving');
+
     let calculatedSeverity: TriageSeverity = 'Low';
     const isHighTemp = data.temperature >= 38.5;
     const isCriticalTemp = data.temperature >= 39.0;
     const signCount = data.visibleSigns.length;
 
-    if (isCriticalTemp || (isHighTemp && (data.category === 'Viral Hemorrhagic' || data.visibleSigns.includes('Dyspnea') || data.visibleSigns.includes('Hemoptysis')))) {
+    if (
+      isCriticalTemp ||
+      (isHighTemp &&
+        (data.category === 'Viral Hemorrhagic' ||
+          data.visibleSigns.includes('Dyspnea') ||
+          data.visibleSigns.includes('Hemoptysis')))
+    ) {
       calculatedSeverity = 'Critical';
     } else if (isHighTemp || signCount >= 3 || data.exposureDays >= 5) {
       calculatedSeverity = 'High';
@@ -674,7 +783,6 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       calculatedSeverity = 'Moderate';
     }
 
-    // Cryptographically compute off-chain payload hash (represents IPFS CID)
     const payloadToHash = JSON.stringify({
       patient: currentUser.walletAddress,
       category: data.category,
@@ -690,7 +798,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const newIntake: SymptomIntake = {
       ...data,
       id: `intake-${Date.now()}`,
-      patientId: currentUser.id,
+      patientId: firebaseUser?.uid || currentUser.id,
       patientName: currentUser.name,
       patientAddress: currentUser.walletAddress,
       ipfsHash,
@@ -699,42 +807,69 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       severity: calculatedSeverity,
     };
 
-    setIntakes(prev => [newIntake, ...prev]);
-    setOriginalNotesStore(prev => ({ ...prev, [newIntake.id]: data.clinicalNotes }));
+    setIntakes((prev) => [newIntake, ...prev]);
+    setOriginalNotesStore((prev) => ({ ...prev, [newIntake.id]: data.clinicalNotes }));
 
-    addToast({
-      type: calculatedSeverity === 'Critical' ? 'error' : calculatedSeverity === 'High' ? 'warning' : 'success',
-      title: 'Triage Intake Submitted',
-      message: `${currentUser.name} registered. Severity: ${calculatedSeverity}. IPFS SHA-256 hash generated.`,
-    });
-
-    // Persist to Firestore
     if (firebaseUser) {
+      // Persist to Firestore (strictly aligned with firestore.rules)
       try {
         await addDoc(collection(db, 'intakes'), {
-          ...data,
           patientId: firebaseUser.uid,
-          patientName: currentUser.name,
-          patientAddress: currentUser.walletAddress,
+          patientName: currentUser.name.slice(0, 120),
+          patientAddress: currentUser.walletAddress.slice(0, 64),
+          category: data.category,
+          temperature: data.temperature,
+          onsetDate: data.onsetDate,
+          visibleSigns: data.visibleSigns.slice(0, 12),
+          exposureDays: data.exposureDays,
+          clinicalNotes: data.clinicalNotes.slice(0, 2000),
           ipfsHash,
           severity: calculatedSeverity,
           status: 'Pending_Triage',
-          createdAt: new Date().toISOString(),
+          createdAt: serverTimestamp(),
         });
       } catch (err) {
-        console.warn('Could not save intake to Firestore:', err);
+        console.warn('Firestore intake write skipped:', err);
+      }
+
+      // Persist to Cloud SQL PostgreSQL via authenticated API
+      try {
+        const token = await firebaseUser.getIdToken();
+        const res = await fetch('/api/db/intakes', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(newIntake),
+        });
+        if (!res.ok) {
+          throw new Error('Failed to save intake record');
+        }
+      } catch (err) {
+        console.warn('Server intake persistence skipped:', err);
       }
     }
 
-      try {
-        await forceSyncCloudSql();
-      } catch {}
+    setRecordSyncStatus('saved');
+    setLastSavedAt(Date.now());
 
-      return newIntake;
+    addToast({
+      type:
+        calculatedSeverity === 'Critical'
+          ? 'error'
+          : calculatedSeverity === 'High'
+          ? 'warning'
+          : 'success',
+      title: 'Clinical Intake Submitted',
+      message: `${currentUser.name} added to physician triage queue with ${calculatedSeverity} priority.`,
+    });
+
+    return newIntake;
   };
 
   const acceptTriageCase = (intakeId: string): ConsultationSession => {
-    const intake = intakes.find(i => i.id === intakeId);
+    const intake = intakes.find((i) => i.id === intakeId);
     if (!intake) throw new Error('Intake not found');
 
     const newSession: ConsultationSession = {
@@ -746,7 +881,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       doctorName: currentUser.name,
       startedAt: Date.now(),
       status: 'Waiting',
-      roomToken: `room-comm-${Math.floor(1000 + Math.random() * 9000)}`,
+      roomToken: `room-care-${Math.floor(1000 + Math.random() * 9000)}`,
       patientVitals: {
         temperature: intake.temperature,
         spO2: intake.severity === 'Critical' ? 93 : 97,
@@ -755,8 +890,8 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       },
     };
 
-    setIntakes(prev =>
-      prev.map(item =>
+    setIntakes((prev) =>
+      prev.map((item) =>
         item.id === intakeId
           ? { ...item, status: 'In_Consultation', assignedDoctor: currentUser.walletAddress }
           : item
@@ -766,14 +901,14 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setActiveSession(newSession);
     addToast({
       type: 'info',
-      title: 'Telemedicine Session Ready',
-      message: `Consultation session initialized for ${intake.patientName} (${intake.category}).`,
+      title: 'Telehealth Room Ready',
+      message: `Video consultation initialized for ${intake.patientName}.`,
     });
     return newSession;
   };
 
   const startVideoCall = (consultationId: string) => {
-    const existing = consultations.find(c => c.id === consultationId);
+    const existing = consultations.find((c) => c.id === consultationId);
     if (existing) {
       setActiveSession(existing);
     }
@@ -798,14 +933,14 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }): Promise<{ txHash: string; blockNumber: number }> => {
     setIsMining(true);
+    setRecordSyncStatus('saving');
 
     try {
-      // Find matching session and intake
-      const currentIntake = intakes.find(
-        i => i.status === 'In_Consultation' || (activeSession && i.id === activeSession.intakeId)
-      ) || intakes[0];
+      const currentIntake =
+        intakes.find(
+          (i) => i.status === 'In_Consultation' || (activeSession && i.id === activeSession.intakeId)
+        ) || intakes[0];
 
-      // Cryptographic calculation of clinical record hash
       const clinicalPayload = JSON.stringify({
         consultationId: params.consultationId,
         pathogenRef: params.pathogenRef,
@@ -817,7 +952,6 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       });
       const ipfsClinicalHash = await computeSha256(clinicalPayload);
 
-      // Generate unique Ethereum-style transaction hash
       const txSeed = `tx-${params.consultationId}-${Date.now()}`;
       const txHash = await computeSha256(txSeed);
 
@@ -828,12 +962,12 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         txHash,
         blockNumber: nextBlockNumber,
         from: currentUser.walletAddress,
-        to: '0xContract_HospitalCommunicableDiseaseLedger',
+        to: '0xContract_HospiChainClinicalRegistry',
         functionName: 'recordConsultation',
         arguments: {
           consultId: syncComputePseudoHash(params.consultationId),
           patient: currentIntake.patientAddress,
-          ipfsHash: ipfsClinicalHash,
+          recordHash: ipfsClinicalHash,
           isCommunicable: params.isCommunicable,
           quarantineEnforced: params.quarantineEnforced,
           durationDays: params.durationDays,
@@ -856,7 +990,6 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         transactions: [newTx],
       };
 
-      // Create On-Chain Record
       const quarantineRelease = params.quarantineEnforced
         ? Math.floor((Date.now() + params.durationDays * 86400000) / 1000)
         : 0;
@@ -881,7 +1014,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           dispensed: false,
           verificationHash: rxHash,
         };
-        setPrescriptions(prev => [newRx, ...prev]);
+        setPrescriptions((prev) => [newRx, ...prev]);
       }
 
       const onChainRecord: OnChainRecord = {
@@ -900,7 +1033,6 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         prescriptionId: rxId,
       };
 
-      // Events
       const eventsToEmit: BlockchainEvent[] = [
         {
           id: `evt-${Date.now()}-1`,
@@ -947,28 +1079,71 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
       }
 
-      // Update state
-      setBlocks(prev => [...prev, newBlock]);
-      setBlockchainEvents(prev => [...eventsToEmit, ...prev]);
-      setOnChainRecords(prev => [onChainRecord, ...prev]);
-      setIntakes(prev =>
-        prev.map(i =>
+      setBlocks((prev) => [...prev, newBlock]);
+      setBlockchainEvents((prev) => [...eventsToEmit, ...prev]);
+      setOnChainRecords((prev) => [onChainRecord, ...prev]);
+      setIntakes((prev) =>
+        prev.map((i) =>
           i.id === currentIntake.id
             ? { ...i, status: 'Diagnosed', clinicalNotes: params.clinicalNotes }
             : i
         )
       );
 
+      // Persist consultation and prescription to Cloud SQL when authenticated
+      if (firebaseUser) {
+        try {
+          const token = await firebaseUser.getIdToken();
+          await fetch('/api/db/consultations', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              consultation: {
+                id: params.consultationId,
+                intakeId: currentIntake.id,
+                patientUid: currentIntake.patientId,
+                patientAddress: currentIntake.patientAddress,
+                doctorName: currentUser.name,
+                pathogenRef: params.pathogenRef,
+                icd11Code: params.icd11Code,
+                isCommunicable: params.isCommunicable,
+                quarantineEnforced: params.quarantineEnforced,
+                quarantineReleaseTs: quarantineRelease,
+                clinicalNotes: params.clinicalNotes,
+                ipfsClinicalHash,
+                txHash,
+                blockNumber: nextBlockNumber,
+              },
+              prescription:
+                rxId && params.prescriptionData
+                  ? {
+                      id: rxId,
+                      patientName: currentIntake.patientName,
+                      doctorName: currentUser.name,
+                      medicationName: params.prescriptionData.medicationName,
+                      dosageSchedule: params.prescriptionData.dosageSchedule,
+                    }
+                  : undefined,
+            }),
+          });
+        } catch (err) {
+          console.warn('Server consultation persistence skipped:', err);
+        }
+      }
+
       setActiveSession(null);
+      setRecordSyncStatus('saved');
+      setLastSavedAt(Date.now());
+
       addToast({
         type: 'success',
-        title: 'Block Mined & Confirmed',
-        message: `Block #${nextBlockNumber} sealed with 1 transaction. Pathogen: ${params.pathogenRef}.`,
+        title: 'Diagnosis Sealed & Recorded',
+        message: `Entry #${nextBlockNumber} finalized for ${params.pathogenRef} (ICD-11: ${params.icd11Code}).`,
         txHash,
       });
-      try {
-        await forceSyncCloudSql();
-      } catch {}
 
       return { txHash, blockNumber: nextBlockNumber };
     } finally {
@@ -977,46 +1152,59 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const dispensePrescription = (prescriptionId: string) => {
-    setPrescriptions(prev =>
-      prev.map(rx =>
+    setPrescriptions((prev) =>
+      prev.map((rx) =>
         rx.id === prescriptionId ? { ...rx, dispensed: true, dispensedAt: Date.now() } : rx
       )
     );
+
+    if (firebaseUser) {
+      firebaseUser
+        .getIdToken()
+        .then((token) =>
+          fetch(`/api/db/prescriptions/${encodeURIComponent(prescriptionId)}/dispense`, {
+            method: 'PATCH',
+            headers: { Authorization: `Bearer ${token}` },
+          })
+        )
+        .catch(() => {});
+    }
+
     addToast({
       type: 'success',
       title: 'Prescription Dispensed',
-      message: 'On-chain pharmacy verification completed and medication marked as dispensed.',
+      message: 'Pharmacy fulfillment verified and recorded in patient chart.',
     });
   };
 
-  // Security & Data Integrity Testing Lab
+  // Integrity Audit Controls
   const simulateTampering = (intakeId: string, tamperedText: string) => {
-    setIntakes(prev =>
-      prev.map(i => (i.id === intakeId ? { ...i, clinicalNotes: tamperedText } : i))
+    setIntakes((prev) =>
+      prev.map((i) => (i.id === intakeId ? { ...i, clinicalNotes: tamperedText } : i))
     );
-    setTamperedIntakeIds(prev => new Set(prev).add(intakeId));
+    setTamperedIntakeIds((prev) => new Set(prev).add(intakeId));
     addToast({
       type: 'warning',
-      title: 'Tampering Simulated',
-      message: 'Off-chain note was altered. Run integrity verification to observe smart contract hash mismatch.',
+      title: 'Record Alteration Simulated',
+      message: 'Run integrity verification to inspect the cryptographic hash discrepancy.',
     });
   };
 
   const restoreOriginalNotes = (intakeId: string) => {
     const original = originalNotesStore[intakeId];
     if (original) {
-      setIntakes(prev =>
-        prev.map(i => (i.id === intakeId ? { ...i, clinicalNotes: original } : i))
+      setIntakes((prev) =>
+        prev.map((i) => (i.id === intakeId ? { ...i, clinicalNotes: original } : i))
       );
-      setTamperedIntakeIds(prev => {
+      setTamperedIntakeIds((prev) => {
         const next = new Set(prev);
         next.delete(intakeId);
         return next;
       });
       addToast({
         type: 'info',
-        title: 'Original Notes Restored',
-        message: 'Clinical text reverted. Cryptographic hash matches on-chain entry.',
+        title: 'Original Clinical Record Restored',
+        message: 'Document checksum now matches the sealed audit record.',
       });
     }
   };
@@ -1029,13 +1217,12 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     calculatedHash: string;
     tampered: boolean;
   }> => {
-    const intake = intakes.find(i => i.id === intakeId);
+    const intake = intakes.find((i) => i.id === intakeId);
     if (!intake) {
       return { isValid: false, onChainHash: '', calculatedHash: '', tampered: false };
     }
 
-    // Find the record on chain
-    const onChain = onChainRecords.find(r => r.patient === intake.patientAddress) || {
+    const onChain = onChainRecords.find((r) => r.patient === intake.patientAddress) || {
       ipfsClinicalHash: intake.ipfsHash,
     };
 
@@ -1053,7 +1240,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       isValid: !isTampered,
       onChainHash: onChain.ipfsClinicalHash,
       calculatedHash: isTampered
-        ? '0xDEADBEEF' + calculatedHash.slice(10) // altered hash demonstrating cryptographic mismatch
+        ? '0xDEADBEEF' + calculatedHash.slice(10)
         : onChain.ipfsClinicalHash,
       tampered: isTampered,
     };
@@ -1092,10 +1279,9 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         toasts,
         addToast,
         dismissToast,
-        cloudSqlStatus,
-        lastCloudSqlSyncTime,
-        cloudSqlRegion,
-        forceSyncCloudSql,
+        recordSyncStatus,
+        lastSavedAt,
+        syncRecords,
       }}
     >
       {children}

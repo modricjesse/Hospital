@@ -2,51 +2,52 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "Authenticated user profile in the blockchain hospital",
+      "description": "Authenticated user profile in Hospi-Chain",
       "type": "object",
       "properties": {
-        "uid": { "type": "string", "description": "Firebase Auth UID" },
-        "email": { "type": "string", "description": "User email address" },
-        "displayName": { "type": "string", "description": "Full name of the user" },
-        "role": { "type": "string", "enum": ["Patient", "Doctor", "HealthOfficer", "Admin"], "description": "Assigned hospital role" },
-        "walletAddress": { "type": "string", "description": "Ethereum wallet address" },
-        "createdAt": { "type": "string", "description": "ISO timestamp" }
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Firebase Auth UID" },
+        "email": { "type": "string", "maxLength": 254, "description": "User email address" },
+        "displayName": { "type": "string", "maxLength": 120, "description": "Full name of the user" },
+        "role": { "type": "string", "enum": ["Patient", "Doctor", "HealthOfficer", "Admin"], "description": "Assigned clinical role" },
+        "walletAddress": { "type": "string", "maxLength": 64, "description": "Cryptographic credential identifier" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
-      "required": ["uid", "email", "role"]
+      "required": ["uid", "email", "displayName", "role", "createdAt"]
     },
     "Intake": {
       "title": "Intake",
       "description": "Communicable disease symptom intake and triage submission",
       "type": "object",
       "properties": {
-        "patientId": { "type": "string", "description": "UID of the submitting patient" },
-        "patientName": { "type": "string", "description": "Name of the patient" },
-        "patientAddress": { "type": "string", "description": "Wallet address" },
-        "category": { "type": "string", "description": "Communicable disease category" },
+        "patientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID of the submitting patient" },
+        "patientName": { "type": "string", "maxLength": 120, "description": "Name of the patient" },
+        "patientAddress": { "type": "string", "maxLength": 64, "description": "Patient identifier" },
+        "category": { "type": "string", "maxLength": 80, "description": "Communicable disease category" },
         "temperature": { "type": "number", "description": "Body temperature in Celsius" },
-        "onsetDate": { "type": "string", "description": "Symptom onset date" },
-        "visibleSigns": { "type": "array", "description": "List of visible symptoms" },
+        "onsetDate": { "type": "string", "maxLength": 32, "description": "Symptom onset date" },
+        "visibleSigns": { "type": "array", "description": "List of visible symptoms (max 12)" },
         "exposureDays": { "type": "number", "description": "Days since potential exposure" },
-        "clinicalNotes": { "type": "string", "description": "Encrypted notes" },
-        "ipfsHash": { "type": "string", "description": "SHA-256 IPFS CID" },
+        "clinicalNotes": { "type": "string", "maxLength": 2000, "description": "Clinical notes" },
+        "ipfsHash": { "type": "string", "maxLength": 128, "description": "Record integrity digest" },
         "severity": { "type": "string", "enum": ["Low", "Moderate", "High", "Critical"], "description": "Triage priority" },
         "status": { "type": "string", "enum": ["Pending_Triage", "In_Consultation", "Diagnosed", "Discharged"], "description": "Clinical lifecycle status" },
-        "createdAt": { "type": "string", "description": "ISO timestamp" }
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
-      "required": ["patientId", "category", "temperature", "ipfsHash", "severity", "status"]
+      "required": ["patientId", "patientName", "category", "temperature", "onsetDate", "visibleSigns", "exposureDays", "clinicalNotes", "ipfsHash", "severity", "status", "createdAt"]
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Multi-turn Gemini chat message history",
+      "description": "Multi-turn Clinical Desk consultation history",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "UID of the user chatting" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID of the user" },
         "role": { "type": "string", "enum": ["user", "model"], "description": "Sender role" },
-        "content": { "type": "string", "description": "Chat message text" },
-        "modelUsed": { "type": "string", "description": "Gemini model version" },
-        "timestamp": { "type": "number", "description": "Unix millisecond timestamp" }
+        "content": { "type": "string", "maxLength": 8000, "description": "Message content" },
+        "profile": { "type": "string", "maxLength": 64, "description": "Clinical profile mode" },
+        "timestamp": { "type": "number", "description": "Unix millisecond timestamp" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
-      "required": ["userId", "role", "content", "timestamp"]
+      "required": ["userId", "role", "content", "timestamp", "createdAt"]
     }
   },
   "firestore": {
@@ -60,7 +61,7 @@
     },
     "/chats/{chatId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
-      "description": "Multi-turn conversation history for AI assistants"
+      "description": "Multi-turn Clinical Desk conversation history"
     }
   }
 }

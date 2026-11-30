@@ -1,10 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useHospital } from '../context/HospitalContext';
 import { getCachedAccessToken, auth } from '../firebase';
 import { Button } from './ui/button';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from './ui/card';
-import { Badge } from './ui/badge';
-import { Mail, Send, Inbox, RefreshCw, AlertCircle, CheckCircle2, ShieldCheck, X } from 'lucide-react';
+import {
+  Mail,
+  Send,
+  Inbox,
+  RefreshCw,
+  AlertCircle,
+  CheckCircle2,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 
 interface GmailMessage {
   id: string;
@@ -15,47 +22,61 @@ interface GmailMessage {
   date?: string;
 }
 
-export const GmailAssistantModal: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ isOpen, onClose }) => {
-  const { currentUser, signInWithGoogle, addToast } = useHospital();
+export const GmailAssistantModal: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
+  isOpen,
+  onClose,
+}) => {
+  const { signInWithGoogle, addToast } = useHospital();
   const [messages, setMessages] = useState<GmailMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'inbox' | 'compose'>('inbox');
-  
+
   // Compose state
   const [recipient, setRecipient] = useState('');
-  const [subject, setSubject] = useState('Hospi-Chain Clinical Update / Prescription');
-  const [body, setBody] = useState('Dear Patient,\n\nYour consultation and prescription records have been verified on the Hospi-Chain tamper-proof ledger.\n\nStay safe and follow quarantine protocols.\n\nBest regards,\nHospi-Chain Medical Board');
+  const [subject, setSubject] = useState('Hospi-Chain Clinical Update & Prescription Notice');
+  const [body, setBody] = useState(
+    'Dear Patient,\n\nYour clinical consultation summary and verified prescription record have been updated on Hospi-Chain.\n\nPlease follow your attending physician’s isolation and medication schedule.\n\nRegards,\nHospi-Chain Clinical Care Team'
+  );
+  const [confirmingSend, setConfirmingSend] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const accessToken = getCachedAccessToken();
   const isGoogleAuthed = !!auth.currentUser && !!accessToken;
 
-  const fetchInbox = async () => {
-    if (!accessToken) return;
+  const fetchInbox = useCallback(async () => {
+    const token = getCachedAccessToken();
+    if (!token) return;
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10', {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
+      const res = await fetch(
+        'https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10',
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
       if (!res.ok) {
-        throw new Error(`Gmail API error: ${res.statusText}`);
+        throw new Error(`Unable to load inbox (${res.status})`);
       }
       const data = await res.json();
       const list = data.messages || [];
-      
-      // Fetch details for each message
+
       const detailedMessages: GmailMessage[] = await Promise.all(
         list.map(async (msg: { id: string; threadId: string }) => {
           try {
-            const detailRes = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${msg.id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date`, {
-              headers: { Authorization: `Bearer ${accessToken}` },
-            });
+            const detailRes = await fetch(
+              `https://gmail.googleapis.com/gmail/v1/users/me/messages/${msg.id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date`,
+              {
+                headers: { Authorization: `Bearer ${token}` },
+              }
+            );
             const detail = await detailRes.json();
             const headers = detail.payload?.headers || [];
-            const subjectHeader = headers.find((h: any) => h.name === 'Subject')?.value || '(No Subject)';
-            const fromHeader = headers.find((h: any) => h.name === 'From')?.value || 'Unknown Sender';
+            const subjectHeader =
+              headers.find((h: any) => h.name === 'Subject')?.value || '(No Subject)';
+            const fromHeader =
+              headers.find((h: any) => h.name === 'From')?.value || 'Unknown Sender';
             const dateHeader = headers.find((h: any) => h.name === 'Date')?.value || '';
             return {
               id: msg.id,
@@ -66,47 +87,55 @@ export const GmailAssistantModal: React.FC<{ isOpen: boolean; onClose: () => voi
               date: dateHeader,
             };
           } catch {
-            return { id: msg.id, threadId: msg.threadId, snippet: '(Unable to load details)' };
+            return { id: msg.id, threadId: msg.threadId, snippet: 'Unable to load preview.' };
           }
         })
       );
 
       setMessages(detailedMessages);
     } catch (err: any) {
-      console.error('Failed to fetch Gmail inbox:', err);
-      setErrorMsg(err.message || 'Failed to fetch Gmail messages.');
+      setErrorMsg(err.message || 'Unable to retrieve Gmail inbox messages.');
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (isOpen && isGoogleAuthed) {
       fetchInbox();
     }
-  }, [isOpen, isGoogleAuthed]);
+  }, [isOpen, isGoogleAuthed, fetchInbox]);
 
-  const handleSendEmail = async (e: React.FormEvent) => {
+  const handleRequestSend = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!recipient || !subject || !body) {
-      addToast({ type: 'error', title: 'Missing fields', message: 'Please fill out recipient, subject, and body.' });
+    if (!recipient.trim() || !subject.trim() || !body.trim()) {
+      addToast({
+        type: 'error',
+        title: 'Incomplete Dispatch',
+        message: 'Please provide recipient email, subject, and message content.',
+      });
       return;
     }
+    setConfirmingSend(true);
+  };
 
-    // MANDATORY User Confirmation for sending email
-    const confirmed = window.confirm(`Are you sure you want to send this email via Gmail to ${recipient}?`);
-    if (!confirmed) return;
-
-    if (!accessToken) {
-      addToast({ type: 'error', title: 'Authentication Required', message: 'Please sign in with Google to use Gmail.' });
+  const handleConfirmSend = async () => {
+    const token = getCachedAccessToken();
+    if (!token) {
+      addToast({
+        type: 'error',
+        title: 'Google Sign-In Required',
+        message: 'Sign in with Google to dispatch clinical messages.',
+      });
+      setConfirmingSend(false);
       return;
     }
 
     setIsSending(true);
     try {
       const emailContent = [
-        `To: ${recipient}`,
-        `Subject: ${subject}`,
+        `To: ${recipient.trim()}`,
+        `Subject: ${subject.trim()}`,
         'Content-Type: text/plain; charset="UTF-8"',
         '',
         body,
@@ -117,27 +146,38 @@ export const GmailAssistantModal: React.FC<{ isOpen: boolean; onClose: () => voi
         .replace(/\//g, '_')
         .replace(/=+$/, '');
 
-      const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ raw: encodedEmail }),
-      });
+      const res = await fetch(
+        'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ raw: encodedEmail }),
+        }
+      );
 
       if (!res.ok) {
         const errData = await res.json();
-        throw new Error(errData.error?.message || 'Failed to send email');
+        throw new Error(errData.error?.message || 'Unable to send email via Gmail.');
       }
 
-      addToast({ type: 'success', title: 'Email Sent Successfully', message: `Message dispatched to ${recipient}` });
+      addToast({
+        type: 'success',
+        title: 'Clinical Dispatch Sent',
+        message: `Email delivered to ${recipient.trim()}.`,
+      });
+      setConfirmingSend(false);
       setActiveTab('inbox');
       setRecipient('');
       fetchInbox();
     } catch (err: any) {
-      console.error('Gmail send error:', err);
-      addToast({ type: 'error', title: 'Failed to Send Email', message: err.message });
+      addToast({
+        type: 'error',
+        title: 'Dispatch Failed',
+        message: err.message || 'Unable to send message.',
+      });
     } finally {
       setIsSending(false);
     }
@@ -146,198 +186,273 @@ export const GmailAssistantModal: React.FC<{ isOpen: boolean; onClose: () => voi
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-fadeIn">
-      <div className="w-full max-w-3xl bg-card text-card-foreground border border-border rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
-        
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4">
+      <div className="w-full max-w-3xl bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[86vh]">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-muted/40">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-red-500/10 text-red-500 font-bold">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 text-teal-700 dark:text-teal-400">
               <Mail className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold tracking-tight">Hospi-Chain Gmail Integration</h2>
-              <p className="text-xs text-muted-foreground">Secure patient communications & outbreak dispatch via Gmail API</p>
+              <h2 className="text-base font-semibold tracking-tight text-slate-900 dark:text-white">
+                Clinical Dispatch
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Patient updates, prescription notices, and regional health bulletins via Gmail
+              </p>
             </div>
           </div>
-          <button 
+          <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-muted-foreground hover:bg-muted transition-colors"
+            aria-label="Close Clinical Dispatch"
+            className="p-2 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-5">
           {!isGoogleAuthed ? (
             <div className="text-center py-12 space-y-4">
-              <div className="mx-auto w-16 h-16 rounded-full bg-red-500/10 flex items-center justify-center text-red-500">
-                <Mail className="h-8 w-8" />
+              <div className="mx-auto w-14 h-14 rounded-2xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 flex items-center justify-center text-teal-700 dark:text-teal-400">
+                <Mail className="h-6 w-6" />
               </div>
-              <div className="space-y-1">
-                <h3 className="text-lg font-semibold">Connect Your Google Account</h3>
-                <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                  To view inbox messages and dispatch clinical updates or prescriptions via Gmail, please authenticate with Google.
+              <div className="space-y-1.5">
+                <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                  Connect Your Google Account
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
+                  Sign in with Google to view your clinical correspondence inbox and send verified patient notifications directly through Gmail.
                 </p>
               </div>
-              <Button 
+              <Button
+                variant="primary"
                 onClick={async () => {
                   try {
                     await signInWithGoogle();
-                    addToast({ type: 'success', title: 'Connected', message: 'Google account linked successfully.' });
+                    addToast({
+                      type: 'success',
+                      title: 'Google Account Connected',
+                      message: 'Gmail clinical dispatch is ready.',
+                    });
                     fetchInbox();
                   } catch (e: any) {
-                    addToast({ type: 'error', title: 'Auth Failed', message: e.message });
+                    addToast({
+                      type: 'error',
+                      title: 'Sign-In Failed',
+                      message: e.message || 'Unable to connect Google account.',
+                    });
                   }
                 }}
-                className="gap-2 bg-red-600 hover:bg-red-700 text-white font-medium px-6 py-2.5 rounded-lg shadow"
+                className="gap-2"
               >
-                <ShieldCheck className="h-4 w-4" /> Sign in with Google (Gmail Access)
+                <ShieldCheck className="h-4 w-4" />
+                <span>Sign in with Google</span>
               </Button>
             </div>
           ) : (
             <div className="space-y-4">
-              
-              {/* Nav Tabs & Actions */}
-              <div className="flex items-center justify-between border-b border-border pb-3">
-                <div className="flex items-center gap-2">
+              {/* Segmented Tabs */}
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+                <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
                   <button
-                    onClick={() => setActiveTab('inbox')}
-                    className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors flex items-center gap-2 ${
-                      activeTab === 'inbox' 
-                        ? 'bg-primary text-primary-foreground shadow' 
-                        : 'bg-muted text-muted-foreground hover:bg-muted/80'
+                    onClick={() => {
+                      setActiveTab('inbox');
+                      setConfirmingSend(false);
+                    }}
+                    className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors flex items-center gap-2 cursor-pointer ${
+                      activeTab === 'inbox'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                   >
-                    <Inbox className="h-3.5 w-3.5" /> Gmail Inbox ({messages.length})
+                    <Inbox className="h-3.5 w-3.5" />
+                    <span>Inbox ({messages.length})</span>
                   </button>
                   <button
                     onClick={() => setActiveTab('compose')}
-                    className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors flex items-center gap-2 ${
-                      activeTab === 'compose' 
-                        ? 'bg-primary text-primary-foreground shadow' 
-                        : 'bg-muted text-muted-foreground hover:bg-muted/80'
+                    className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors flex items-center gap-2 cursor-pointer ${
+                      activeTab === 'compose'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                   >
-                    <Send className="h-3.5 w-3.5" /> Compose & Send
+                    <Send className="h-3.5 w-3.5" />
+                    <span>Compose Dispatch</span>
                   </button>
                 </div>
 
                 {activeTab === 'inbox' && (
-                  <Button 
-                    variant="outline" 
-                    size="sm" 
-                    onClick={fetchInbox} 
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={fetchInbox}
                     disabled={isLoading}
-                    className="gap-1.5 text-xs h-8"
+                    className="gap-1.5"
                   >
-                    <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} /> Refresh
+                    <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                    <span>Refresh</span>
                   </Button>
                 )}
               </div>
 
               {errorMsg && (
-                <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-lg text-red-500 text-xs flex items-center gap-2">
+                <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-lg text-red-700 dark:text-red-300 text-xs flex items-center gap-2">
                   <AlertCircle className="h-4 w-4 shrink-0" />
                   <span>{errorMsg}</span>
                 </div>
               )}
 
               {activeTab === 'inbox' ? (
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   {isLoading && messages.length === 0 ? (
-                    <div className="text-center py-12 text-muted-foreground text-xs animate-pulse">
-                      Loading Gmail inbox messages...
+                    <div className="text-center py-12 text-slate-500 dark:text-slate-400 text-sm">
+                      Loading recent correspondence…
                     </div>
                   ) : messages.length === 0 ? (
-                    <div className="text-center py-12 text-muted-foreground text-xs">
+                    <div className="text-center py-12 text-slate-500 dark:text-slate-400 text-sm">
                       No messages found in inbox.
                     </div>
                   ) : (
-                    <div className="space-y-2">
-                      {messages.map(msg => (
-                        <div key={msg.id} className="p-3.5 rounded-lg border border-border bg-card/50 hover:bg-muted/30 transition-all space-y-1">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-semibold text-foreground truncate max-w-[65%]">{msg.subject || '(No Subject)'}</span>
-                            <span className="text-[10px] text-muted-foreground font-mono">{msg.date ? new Date(msg.date).toLocaleDateString() : ''}</span>
-                          </div>
-                          <p className="text-[11px] text-muted-foreground truncate">{msg.from}</p>
-                          <p className="text-xs text-card-foreground/80 line-clamp-2 mt-1">{msg.snippet}</p>
+                    messages.map((msg) => (
+                      <div
+                        key={msg.id}
+                        className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {msg.subject || '(No Subject)'}
+                          </span>
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono shrink-0">
+                            {msg.date ? new Date(msg.date).toLocaleDateString() : ''}
+                          </span>
                         </div>
-                      ))}
-                    </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          {msg.from}
+                        </p>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 pt-0.5">
+                          {msg.snippet}
+                        </p>
+                      </div>
+                    ))
                   )}
                 </div>
               ) : (
-                <form onSubmit={handleSendEmail} className="space-y-4">
+                <form onSubmit={handleRequestSend} className="space-y-4">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-muted-foreground">Recipient Email</label>
-                    <input 
-                      type="email" 
-                      value={recipient} 
-                      onChange={e => setRecipient(e.target.value)} 
-                      placeholder="patient@example.com" 
+                    <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Recipient Email
+                    </label>
+                    <input
+                      type="email"
+                      value={recipient}
+                      onChange={(e) => {
+                        setRecipient(e.target.value);
+                        setConfirmingSend(false);
+                      }}
+                      placeholder="patient@example.org"
                       required
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                      className="w-full h-10 px-3.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-600"
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-muted-foreground">Subject</label>
-                    <input 
-                      type="text" 
-                      value={subject} 
-                      onChange={e => setSubject(e.target.value)} 
+                    <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Subject
+                    </label>
+                    <input
+                      type="text"
+                      value={subject}
+                      onChange={(e) => {
+                        setSubject(e.target.value);
+                        setConfirmingSend(false);
+                      }}
                       required
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                      className="w-full h-10 px-3.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-600"
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-muted-foreground">Message Body</label>
-                    <textarea 
+                    <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Clinical Message
+                    </label>
+                    <textarea
                       rows={6}
-                      value={body} 
-                      onChange={e => setBody(e.target.value)} 
+                      value={body}
+                      onChange={(e) => {
+                        setBody(e.target.value);
+                        setConfirmingSend(false);
+                      }}
                       required
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary font-mono"
+                      className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-600 leading-relaxed"
                     />
                   </div>
 
-                  <div className="flex justify-end gap-2 pt-2">
-                    <Button 
-                      type="button" 
-                      variant="outline" 
-                      onClick={() => setActiveTab('inbox')}
-                      className="text-xs"
-                    >
-                      Cancel
-                    </Button>
-                    <Button 
-                      type="submit" 
-                      disabled={isSending}
-                      className="gap-1.5 bg-red-600 hover:bg-red-700 text-white text-xs"
-                    >
-                      {isSending ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                      Dispatch via Gmail
-                    </Button>
-                  </div>
+                  {confirmingSend ? (
+                    <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="text-xs text-amber-900 dark:text-amber-200">
+                        <span className="font-semibold">Confirm dispatch:</span> Send this email to{' '}
+                        <span className="font-mono">{recipient}</span> via your connected Gmail account?
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setConfirmingSend(false)}
+                          disabled={isSending}
+                        >
+                          Back
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          onClick={handleConfirmSend}
+                          disabled={isSending}
+                          className="gap-1.5"
+                        >
+                          {isSending ? (
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Send className="h-3.5 w-3.5" />
+                          )}
+                          <span>Confirm & Send</span>
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex justify-end gap-2 pt-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setActiveTab('inbox')}
+                      >
+                        Cancel
+                      </Button>
+                      <Button type="submit" variant="primary" size="sm" className="gap-1.5">
+                        <Send className="h-3.5 w-3.5" />
+                        <span>Review & Send</span>
+                      </Button>
+                    </div>
+                  )}
                 </form>
               )}
-
             </div>
           )}
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 border-t border-border bg-muted/40 flex items-center justify-between text-xs text-muted-foreground">
+        <div className="px-6 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
           <span className="flex items-center gap-1.5">
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> Secure Gmail API Connected
+            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+            <span>{isGoogleAuthed ? 'Gmail connected' : 'Sign in required for Gmail'}</span>
           </span>
-          <span>Hospi-Chain Encrypted Telemedicine</span>
+          <span>Hospi-Chain Clinical Communications</span>
         </div>
-
       </div>
     </div>
   );

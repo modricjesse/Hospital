@@ -9,17 +9,25 @@ export interface UserProfile {
   specialty?: string;
   jurisdiction?: string;
   email?: string;
+  avatarUrl?: string;
 }
 
 export type TriageSeverity = 'Low' | 'Moderate' | 'High' | 'Critical';
+
+export type SymptomCategory =
+  | 'Respiratory'
+  | 'Viral Hemorrhagic'
+  | 'Gastrointestinal'
+  | 'Dermatological / Pox'
+  | 'General Communicable';
 
 export interface SymptomIntake {
   id: string;
   patientId: string;
   patientName: string;
   patientAddress: string;
-  category: 'Respiratory' | 'Viral Hemorrhagic' | 'Gastrointestinal' | 'Dermatological / Pox' | 'General Communicable';
-  temperature: number; // in Celsius
+  category: SymptomCategory;
+  temperature: number; // Celsius
   onsetDate: string;
   visibleSigns: string[];
   exposureDays: number;
@@ -52,14 +60,14 @@ export interface ConsultationSession {
 }
 
 export interface OnChainRecord {
-  consultationId: string; // bytes32 hex
+  consultationId: string;
   patient: string;
   doctor: string;
   ipfsClinicalHash: string;
   timestamp: number;
   isCommunicable: boolean;
   quarantineEnforced: boolean;
-  quarantineExpiration: number; // unix timestamp in seconds
+  quarantineExpiration: number;
   pathogenRef: string;
   icd11Code: string;
   txHash: string;
@@ -107,7 +115,11 @@ export interface BlockchainBlock {
 
 export interface BlockchainEvent {
   id: string;
-  eventName: 'ConsultationLogged' | 'QuarantineEnforced' | 'PublicHealthAlert' | 'RoleAssigned';
+  eventName:
+    | 'ConsultationLogged'
+    | 'QuarantineEnforced'
+    | 'PublicHealthAlert'
+    | 'RoleAssigned';
   txHash: string;
   blockNumber: number;
   timestamp: number;
@@ -118,6 +130,8 @@ export interface JurisdictionStat {
   jurisdictionId: string;
   name: string;
   state: string;
+  lat: number;
+  lng: number;
   activeCases: number;
   quarantinedCount: number;
   twentyFourHourTrend: string;

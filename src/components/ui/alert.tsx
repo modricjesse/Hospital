@@ -3,19 +3,20 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils';
 
 const alertVariants = cva(
-  'relative w-full rounded-md border p-4 text-xs [&>svg~*]:pl-7 [&>svg+div]:translate-y-[-3px] [&>svg]:absolute [&>svg]:left-4 [&>svg]:top-4 [&>svg]:text-foreground',
+  'relative w-full rounded-lg border p-4 text-sm [&>svg~*]:pl-7 [&>svg+div]:translate-y-[-2px] [&>svg]:absolute [&>svg]:left-4 [&>svg]:top-4',
   {
     variants: {
       variant: {
-        default: 'bg-zinc-950/80 border-zinc-800 text-zinc-200',
+        default:
+          'bg-slate-50 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 [&>svg]:text-slate-600 dark:[&>svg]:text-slate-400',
         destructive:
-          'border-red-500/30 bg-red-950/20 text-red-300 [&>svg]:text-red-400',
+          'border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 text-red-900 dark:text-red-200 [&>svg]:text-red-600 dark:[&>svg]:text-red-400',
         swiss:
-          'border-rose-500/30 bg-rose-950/20 text-rose-200 [&>svg]:text-rose-400',
+          'border-teal-200 dark:border-teal-900/60 bg-teal-50/70 dark:bg-teal-950/30 text-teal-950 dark:text-teal-200 [&>svg]:text-teal-700 dark:[&>svg]:text-teal-400',
         success:
-          'border-emerald-500/30 bg-emerald-950/20 text-emerald-300 [&>svg]:text-emerald-400',
+          'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-950 dark:text-emerald-200 [&>svg]:text-emerald-700 dark:[&>svg]:text-emerald-400',
         warning:
-          'border-amber-500/30 bg-amber-950/20 text-amber-200 [&>svg]:text-amber-400',
+          'border-amber-200 dark:border-amber-900/60 bg-amber-50/80 dark:bg-amber-950/30 text-amber-950 dark:text-amber-200 [&>svg]:text-amber-700 dark:[&>svg]:text-amber-400',
       },
     },
     defaultVariants: {
@@ -43,7 +44,7 @@ const AlertTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <h5
     ref={ref}
-    className={cn('mb-1 font-semibold leading-none tracking-tight text-white', className)}
+    className={cn('mb-1 font-semibold leading-snug tracking-tight text-slate-900 dark:text-slate-100', className)}
     {...props}
   />
 ));
@@ -55,7 +56,7 @@ const AlertDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn('text-xs [&_p]:leading-relaxed text-zinc-300', className)}
+    className={cn('text-xs leading-relaxed text-slate-600 dark:text-slate-300', className)}
     {...props}
   />
 ));

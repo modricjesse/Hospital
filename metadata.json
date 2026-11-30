@@ -3,7 +3,8 @@
   "description": "A decentralized telemedicine and outbreak surveillance platform integrating smart contracts, WebRTC clinical consultations, and tamper-proof quarantine tracking.",
   "requestFramePermissions": [
     "camera",
-    "microphone"
+    "microphone",
+    "geolocation"
   ],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

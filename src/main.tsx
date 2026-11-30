@@ -1,29 +1,24 @@
-// Safeguard against interceptor extensions attempting to assign to getter-only window.fetch or Window.prototype.fetch
-try {
-  let _currentFetch = window.fetch ? window.fetch.bind(window) : undefined;
-  try {
-    Object.defineProperty(window, 'fetch', {
-      get: () => _currentFetch,
-      set: (v) => { _currentFetch = v; },
-      configurable: true,
-      enumerable: true,
-    });
-  } catch (_) {}
-
-  try {
-    if (typeof Window !== 'undefined' && Window.prototype) {
-      Object.defineProperty(Window.prototype, 'fetch', {
-        get: () => _currentFetch,
-        set: (v) => { _currentFetch = v; },
-        configurable: true,
-        enumerable: true,
-      });
-    }
-  } catch (_) {}
-} catch (_) {}
-
-import {createRoot} from 'react-dom/client';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 
-createRoot(document.getElementById('root')!).render(<App />);
+// Tier 1 Google Maps Platform quota & auth listener
+(window as any).gm_authFailure = () => {
+  window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+};
+
+const origConsoleError = console.error;
+console.error = (...args: unknown[]) => {
+  origConsoleError.apply(console, args);
+  const msg = args.map((a) => String(a)).join(' ');
+  if (msg.includes('OverQuotaMapError') || msg.includes('QuotaExceededError')) {
+    window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+  }
+};
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>
+);

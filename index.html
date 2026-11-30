@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -19,21 +19,27 @@
             enumerable: true
           });
         } catch (e) {}
+        try {
+          var saved = localStorage.getItem('hospi_theme');
+          if (saved === 'dark') {
+            document.documentElement.classList.add('dark');
+            document.documentElement.classList.remove('light');
+          }
+        } catch (e) {}
       })();
     </script>
-    <title>Hospi-Chain | Blockchain Online Hospital for Communicable Diseases</title>
-    <meta name="description" content="A decentralized telemedicine and outbreak surveillance platform integrating smart contracts, WebRTC clinical consultations, and tamper-proof quarantine tracking." />
-    <meta property="og:title" content="Hospi-Chain | Blockchain Online Hospital for Communicable Diseases" />
-    <meta property="og:description" content="A decentralized telemedicine and outbreak surveillance platform integrating smart contracts, WebRTC clinical consultations, and tamper-proof quarantine tracking." />
+    <title>Hospi-Chain | Clinical Telemedicine &amp; Outbreak Surveillance</title>
+    <meta name="description" content="Integrated clinical telemedicine, communicable disease triage, regional outbreak surveillance, and verifiable medical records platform." />
+    <meta property="og:title" content="Hospi-Chain | Clinical Telemedicine &amp; Outbreak Surveillance" />
+    <meta property="og:description" content="Integrated clinical telemedicine, communicable disease triage, regional outbreak surveillance, and verifiable medical records platform." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300..800;1,300..800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   </head>
-  <body class="bg-slate-950 text-slate-100 antialiased selection:bg-teal-500/20 selection:text-teal-200">
+  <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased selection:bg-teal-600/15 selection:text-teal-900 dark:selection:bg-teal-400/20 dark:selection:text-teal-100">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

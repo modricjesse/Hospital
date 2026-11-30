@@ -1,386 +1,295 @@
 import React, { useState } from 'react';
 import { useHospital } from '../context/HospitalContext';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from './ui/card';
-import { Button } from './ui/button';
-import { Badge } from './ui/badge';
-import { Alert, AlertTitle, AlertDescription } from './ui/alert';
-import { 
-  Activity, 
-  ShieldAlert, 
-  AlertTriangle, 
-  Download, 
-  CheckCircle2, 
-  Radio, 
-  TrendingUp, 
-  Layers, 
-  Share2,
-  Cpu
-} from 'lucide-react';
-import { formatTxHash, formatAddress } from '../utils/crypto';
 import { RegionalMapWidget } from './RegionalMapWidget';
 import { PathogenHeatmapD3 } from './PathogenHeatmapD3';
+import { Button } from './ui/button';
+import { Badge } from './ui/badge';
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from './ui/card';
+import {
+  Download,
+  AlertTriangle,
+  Users,
+  ShieldAlert,
+  TrendingUp,
+  Bell,
+} from 'lucide-react';
 
 export const EpidemiologyDashboard: React.FC = () => {
-  const { 
-    currentUser, 
-    jurisdictions, 
-    blockchainEvents, 
-    onChainRecords, 
-    blocks 
-  } = useHospital();
+  const { jurisdictions, onChainRecords, blockchainEvents } = useHospital();
+  const [selectedJurisdiction, setSelectedJurisdiction] = useState<string>(
+    jurisdictions[0]?.jurisdictionId || 'jur-1'
+  );
 
-  const [selectedJurisdiction, setSelectedJurisdiction] = useState<string>('jur-1');
-  const [reportExported, setReportExported] = useState<boolean>(false);
+  const totalActiveCases =
+    jurisdictions.reduce((acc, j) => acc + j.activeCases, 0) +
+    onChainRecords.filter((r) => r.isCommunicable).length;
+  const totalQuarantined =
+    jurisdictions.reduce((acc, j) => acc + j.quarantinedCount, 0) +
+    onChainRecords.filter((r) => r.quarantineEnforced).length;
+  const criticalZones = jurisdictions.filter((j) => j.alertLevel === 'Critical').length;
 
-  // Compute aggregate metrics
-  const totalActiveIsolated = jurisdictions.reduce((acc, j) => acc + j.quarantinedCount, 0);
-  const totalValidatedRecords = onChainRecords.length + 116; // seed + simulated total
-  const criticalJurisdictions = jurisdictions.filter(j => j.alertLevel === 'Critical');
+  const alertEvents = blockchainEvents.filter(
+    (e) => e.eventName === 'PublicHealthAlert' || e.eventName === 'QuarantineEnforced'
+  );
 
-  const filteredEvents = blockchainEvents.filter(evt => {
-    if (selectedJurisdiction === 'all') return true;
-    return evt.payload.jurisdiction === selectedJurisdiction || true;
-  });
+  const selectedZone =
+    jurisdictions.find((j) => j.jurisdictionId === selectedJurisdiction) || jurisdictions[0];
 
   const handleExportReport = () => {
     const reportData = {
-      agency: 'Epidemiological Surveillance Authority (National Disease Control & Health Informatics)',
-      reportingOfficer: currentUser.name,
-      walletAddress: currentUser.walletAddress,
-      generatedTimestamp: new Date().toISOString(),
-      activeIsolatedCases: totalActiveIsolated,
-      verifiedLedgerBlocks: blocks.length,
-      criticalZones: criticalJurisdictions.map(j => ({ zone: j.name, cases: j.activeCases, pathogen: j.focalPathogen })),
-      onChainAuditTrail: onChainRecords.map(r => ({
-        consultId: r.consultationId,
-        pathogen: r.pathogenRef,
-        icd11: r.icd11Code,
-        ipfsHash: r.ipfsClinicalHash,
-        txHash: r.txHash,
-        block: r.blockNumber
-      }))
+      generatedAt: new Date().toISOString(),
+      source: 'Hospi-Chain Epidemiological Surveillance Center',
+      summary: {
+        totalActiveCases,
+        totalQuarantined,
+        criticalDistricts: criticalZones,
+      },
+      districts: jurisdictions,
+      recentAlerts: alertEvents.slice(0, 15),
     };
 
-    const blob = new Blob([JSON.stringify(reportData, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(reportData, null, 2)], {
+      type: 'application/json',
+    });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `epidemiological_bulletin_${Date.now()}.json`;
-    a.click();
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `hospichain-surveillance-bulletin-${new Date().toISOString().split('T')[0]}.json`;
+    link.click();
     URL.revokeObjectURL(url);
-
-    setReportExported(true);
-    setTimeout(() => setReportExported(false), 5000);
   };
 
   return (
-    <div className="space-y-4">
-      
-      {/* Streamlined Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-800">
+    <div className="space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white font-sans">
-            Outbreak Surveillance & Vector Intelligence
+          <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Regional Outbreak Surveillance
           </h2>
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400 mt-0.5 font-mono">
-            <span>NODE: <strong className="text-zinc-200">National CDC Hub</strong></span>
-            <span className="text-zinc-600">/</span>
-            <span>OFFICER: <strong className="text-zinc-300">{currentUser.name}</strong></span>
-            <span className="text-zinc-600">/</span>
-            <span>STATE: <span className="text-emerald-400 font-semibold">SYNCHRONIZED</span></span>
-          </div>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+            Monitor active communicable disease clusters, locate nearby hospitals, and compute clinical transfer routes.
+          </p>
         </div>
 
-        <Button
-          variant="swiss"
-          size="sm"
-          onClick={handleExportReport}
-          className="gap-1.5 font-mono text-xs h-7.5 px-3 self-start sm:self-auto cursor-pointer"
-        >
-          <Download className="h-3.5 w-3.5" />
-          <span>EXPORT BULLETIN (JSON)</span>
+        <Button variant="outline" size="sm" onClick={handleExportReport} className="self-start sm:self-auto">
+          <Download className="h-4 w-4" />
+          <span>Export Bulletin</span>
         </Button>
       </div>
 
-      {reportExported && (
-        <Alert variant="success">
-          <CheckCircle2 className="h-5 w-5" />
-          <div>
-            <AlertTitle>Official Epidemiological Bulletin Exported</AlertTitle>
-            <AlertDescription className="font-mono text-xs">
-              Cryptographically sealed summary with Merkle audit trail generated for CDC and public health repository.
-            </AlertDescription>
-          </div>
-        </Alert>
-      )}
-
-      {/* Swiss KPI Metric Grid */}
+      {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        
-        <Card className="rounded-sm">
-          <CardHeader className="p-4 pb-2">
-            <span className="font-mono text-[10px] uppercase text-zinc-500 tracking-wider">
-              01 // ACTIVE ISOLATED
-            </span>
-            <CardTitle className="text-2xl font-mono tabular-nums text-white mt-1">
-              {totalActiveIsolated} <span className="text-xs font-normal text-zinc-400 font-sans">Patients</span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-4 pt-1">
-            <div className="flex items-center gap-1.5 text-xs text-rose-400 font-mono">
-              <TrendingUp className="h-3.5 w-3.5" />
-              <span>+8% 24H DELTA · CRITICAL</span>
+        <Card>
+          <CardContent className="p-5">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+              <span>Active Communicable Cases</span>
+              <Users className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+            </div>
+            <div className="mt-2 flex items-baseline gap-2">
+              <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                {totalActiveCases}
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">across 4 districts</span>
             </div>
           </CardContent>
         </Card>
 
-        <Card className="rounded-sm">
-          <CardHeader className="p-4 pb-2">
-            <span className="font-mono text-[10px] uppercase text-zinc-500 tracking-wider">
-              02 // VALIDATED LEDGER RECORDS
-            </span>
-            <CardTitle className="text-2xl font-mono tabular-nums text-white mt-1">
-              {totalValidatedRecords} <span className="text-xs font-normal text-zinc-400 font-sans">Blocks</span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-4 pt-1">
-            <div className="flex items-center gap-1.5 text-xs text-emerald-400 font-mono">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              <span>100% MERKLE VERIFIED</span>
+        <Card>
+          <CardContent className="p-5">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+              <span>Under Isolation Orders</span>
+              <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+            </div>
+            <div className="mt-2 flex items-baseline gap-2">
+              <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                {totalQuarantined}
+              </span>
+              <span className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+                {Math.round((totalQuarantined / Math.max(1, totalActiveCases)) * 100)}% compliance
+              </span>
             </div>
           </CardContent>
         </Card>
 
-        <Card className="rounded-sm">
-          <CardHeader className="p-4 pb-2">
-            <span className="font-mono text-[10px] uppercase text-zinc-500 tracking-wider">
-              03 // STATUTORY RELEASES
-            </span>
-            <CardTitle className="text-2xl font-mono tabular-nums text-white mt-1">
-              18 <span className="text-xs font-normal text-zinc-400 font-sans">Certified</span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-4 pt-1">
-            <span className="text-xs text-zinc-400 font-mono">DETERMINISTIC EXPIRY</span>
+        <Card>
+          <CardContent className="p-5">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+              <span>Districts Above Threshold</span>
+              <AlertTriangle className="h-4 w-4 text-red-600 dark:text-red-400" />
+            </div>
+            <div className="mt-2 flex items-baseline gap-2">
+              <span className="text-2xl font-bold font-mono tabular-nums text-red-600 dark:text-red-400">
+                {criticalZones}
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                {selectedZone.name.split(' ')[0]} focal zone
+              </span>
+            </div>
           </CardContent>
         </Card>
 
-        <Card className="rounded-sm">
-          <CardHeader className="p-4 pb-2">
-            <span className="font-mono text-[10px] uppercase text-zinc-500 tracking-wider">
-              04 // DETECTION LATENCY
-            </span>
-            <CardTitle className="text-2xl font-mono tabular-nums text-teal-400 mt-1">
-              &lt; 1.8 <span className="text-xs font-normal text-zinc-400 font-sans">Hours</span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-4 pt-1">
-            <span className="text-xs text-zinc-500 font-mono">DOWN FROM 48H LEGACY</span>
+        <Card>
+          <CardContent className="p-5">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+              <span>24h Velocity ({selectedZone.name.split(' ')[0]})</span>
+              <TrendingUp className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+            </div>
+            <div className="mt-2 flex items-baseline gap-2">
+              <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                {selectedZone.twentyFourHourTrend}
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                {selectedZone.focalPathogen.split(' ')[0]}
+              </span>
+            </div>
           </CardContent>
         </Card>
-
       </div>
 
-      {/* Geospatial Widget */}
-      <RegionalMapWidget
-        jurisdictions={jurisdictions}
-        selectedId={selectedJurisdiction}
-        onSelect={setSelectedJurisdiction}
-      />
+      {/* Live Google Maps Platform Surveillance & Hospital Routing */}
+      <Card>
+        <CardHeader className="pb-4 border-b border-slate-100 dark:border-slate-800/80">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <CardTitle>Interactive Surveillance Map & Care Routing</CardTitle>
+              <CardDescription className="mt-1">
+                Inspect live outbreak districts, locate nearby hospitals, and calculate driving routes for patient referral.
+              </CardDescription>
+            </div>
+            <Badge
+              variant={
+                selectedZone.alertLevel === 'Critical'
+                  ? 'destructive'
+                  : selectedZone.alertLevel === 'Elevated'
+                  ? 'warning'
+                  : 'verified'
+              }
+            >
+              {selectedZone.name} · {selectedZone.alertLevel}
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="pt-4">
+          <RegionalMapWidget
+            jurisdictions={jurisdictions}
+            selectedId={selectedJurisdiction}
+            onSelect={setSelectedJurisdiction}
+          />
+        </CardContent>
+      </Card>
 
-      {/* D3.js Interactive Heatmap Component */}
+      {/* D3.js Interactive Regional Pathogen Prevalence Heatmap */}
       <PathogenHeatmapD3
         jurisdictions={jurisdictions}
         selectedJurisdiction={selectedJurisdiction}
         onSelectJurisdiction={setSelectedJurisdiction}
       />
 
-      {/* Main Grid: Jurisdictions & Event Stream */}
+      {/* District Summary Table & Recent Surveillance Alerts */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        
-        {/* Left Column: Jurisdictions (7 cols) */}
-        <div className="lg:col-span-7 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-base font-bold text-white font-sans flex items-center gap-2">
-                <span>Jurisdictional Surveillance Zones</span>
-                <Badge variant="outline" className="font-mono text-[10px]">
-                  {jurisdictions.length} ACTIVE
-                </Badge>
-              </h3>
-              <p className="text-xs text-zinc-400">Districts monitored against statutory epidemiological alert thresholds</p>
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            {jurisdictions.map(jur => {
-              const isThresholdExceeded = jur.activeCases >= jur.thresholdMax;
-              const fillPercent = Math.min(100, Math.round((jur.activeCases / jur.thresholdMax) * 100));
-
-              return (
-                <Card
-                  key={jur.jurisdictionId}
-                  className={`rounded-sm transition-colors ${
-                    isThresholdExceeded
-                      ? 'border-rose-700/80 bg-zinc-950/90'
-                      : 'border-zinc-800'
-                  }`}
-                >
-                  <div className="p-5 space-y-3">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <div className="font-bold text-white text-sm font-sans">{jur.name}</div>
-                        <div className="text-xs text-zinc-400 font-mono">
-                          {jur.state} · FOCAL: <span className="text-rose-400 font-bold">{jur.focalPathogen}</span>
-                        </div>
-                      </div>
-
-                      <Badge
-                        variant={jur.alertLevel === 'Critical' ? 'swiss' : jur.alertLevel === 'Elevated' ? 'warning' : 'secondary'}
-                        className="font-mono text-[10px]"
+        <Card className="lg:col-span-7 overflow-hidden">
+          <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800/80">
+            <CardTitle>District Surveillance Metrics</CardTitle>
+            <CardDescription>Active case burden relative to regional containment thresholds</CardDescription>
+          </CardHeader>
+          <CardContent className="p-0">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 text-xs font-medium text-slate-500 dark:text-slate-400">
+                    <th className="py-3 px-4">District</th>
+                    <th className="py-3 px-4">Focal Pathogen</th>
+                    <th className="py-3 px-4 text-right">Cases / Limit</th>
+                    <th className="py-3 px-4 text-right">24h Trend</th>
+                    <th className="py-3 px-4 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {jurisdictions.map((j) => {
+                    const isSelected = j.jurisdictionId === selectedJurisdiction;
+                    return (
+                      <tr
+                        key={j.jurisdictionId}
+                        onClick={() => setSelectedJurisdiction(j.jurisdictionId)}
+                        className={`cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-teal-50/60 dark:bg-teal-950/30'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                        }`}
                       >
-                        ▪ {jur.alertLevel.toUpperCase()} ALERT
-                      </Badge>
-                    </div>
+                        <td className="py-3 px-4">
+                          <div className="font-medium text-slate-900 dark:text-slate-100">
+                            {j.name}
+                          </div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400">{j.state}</div>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-700 dark:text-slate-300">
+                          {j.focalPathogen}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-900 dark:text-slate-100">
+                          {j.activeCases} / {j.thresholdMax}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                          {j.twentyFourHourTrend}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <Badge
+                            variant={
+                              j.alertLevel === 'Critical'
+                                ? 'destructive'
+                                : j.alertLevel === 'Elevated'
+                                ? 'warning'
+                                : 'verified'
+                            }
+                          >
+                            {j.alertLevel}
+                          </Badge>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
 
-                    <div className="grid grid-cols-3 gap-2 text-xs font-mono">
-                      <div className="bg-zinc-950 p-2.5 rounded-sm border border-zinc-800">
-                        <div className="text-zinc-500 text-[10px]">ACTIVE CASES</div>
-                        <div className="text-white font-bold tabular-nums text-sm">{jur.activeCases}</div>
-                      </div>
-
-                      <div className="bg-zinc-950 p-2.5 rounded-sm border border-zinc-800">
-                        <div className="text-zinc-500 text-[10px]">ISOLATED IN-HOME</div>
-                        <div className="text-rose-400 font-bold tabular-nums text-sm">{jur.quarantinedCount}</div>
-                      </div>
-
-                      <div className="bg-zinc-950 p-2.5 rounded-sm border border-zinc-800">
-                        <div className="text-zinc-500 text-[10px]">MAX THRESHOLD</div>
-                        <div className="text-zinc-400 font-bold tabular-nums text-sm">{jur.thresholdMax}</div>
-                      </div>
-                    </div>
-
-                    {/* Saturation Bar */}
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[10px] font-mono text-zinc-400">
-                        <span>THRESHOLD SATURATION:</span>
-                        <span className="font-bold text-zinc-200">{fillPercent}%</span>
-                      </div>
-                      <div className="w-full bg-zinc-950 h-1.5 rounded-none border border-zinc-800 overflow-hidden">
-                        <div
-                          className={`h-full transition-all ${
-                            isThresholdExceeded ? 'bg-rose-500' : fillPercent > 60 ? 'bg-amber-400' : 'bg-teal-400'
-                          }`}
-                          style={{ width: `${fillPercent}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    {isThresholdExceeded && (
-                      <div className="pt-2 border-t border-rose-900/40 flex items-center justify-between text-xs text-rose-300 font-mono">
-                        <span className="flex items-center gap-1.5">
-                          <AlertTriangle className="h-4 w-4 text-rose-400" />
-                          <span>Jurisdictional Containment Protocol Escalated</span>
-                        </span>
-                        <Badge variant="swiss" className="text-[9px]">
-                          ESC-LEVEL-3
-                        </Badge>
-                      </div>
-                    )}
-                  </div>
-                </Card>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Right Column: Event Stream (5 cols) */}
-        <div className="lg:col-span-5">
-          <Card className="rounded-sm sticky top-20">
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="font-mono text-[10px] tracking-widest text-zinc-500 uppercase">
-                    CONSENSUS EVENT BUS
-                  </span>
-                  <CardTitle className="text-base mt-0.5">Live On-Chain Event Stream</CardTitle>
-                </div>
-                <Badge variant="verified" className="font-mono text-[10px]">
-                  <Radio className="h-3 w-3 animate-pulse text-emerald-400" />
-                  <span>RPC LIVE</span>
-                </Badge>
+        <Card className="lg:col-span-5">
+          <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800/80">
+            <CardTitle className="flex items-center gap-2">
+              <Bell className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+              <span>Public Health Bulletins</span>
+            </CardTitle>
+            <CardDescription>Verified communicable disease notifications and isolation logs</CardDescription>
+          </CardHeader>
+          <CardContent className="p-0 divide-y divide-slate-100 dark:divide-slate-800 max-h-[320px] overflow-y-auto">
+            {alertEvents.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                No active bulletins logged.
               </div>
-            </CardHeader>
-
-            <CardContent className="space-y-2.5 max-h-[580px] overflow-y-auto p-4 pt-0">
-              {filteredEvents.map(evt => {
-                let badgeVariant: 'swiss' | 'warning' | 'verified' | 'secondary' = 'secondary';
-                if (evt.eventName === 'PublicHealthAlert') badgeVariant = 'swiss';
-                if (evt.eventName === 'QuarantineEnforced') badgeVariant = 'warning';
-                if (evt.eventName === 'ConsultationLogged') badgeVariant = 'verified';
-
-                return (
-                  <div
-                    key={evt.id}
-                    className="p-3 rounded-sm border border-zinc-800 bg-zinc-950/80 space-y-1.5 text-xs font-mono"
-                  >
-                    <div className="flex items-center justify-between">
-                      <Badge variant={badgeVariant} className="text-[9px] uppercase">
-                        {evt.eventName}
-                      </Badge>
-                      <span className="text-[10px] text-zinc-500 tabular-nums">
-                        Block #{evt.blockNumber}
-                      </span>
-                    </div>
-
-                    <div className="text-zinc-400 text-[10px] truncate">
-                      Tx: <span className="text-zinc-300">{formatTxHash(evt.txHash)}</span>
-                    </div>
-
-                    <div className="bg-zinc-900 p-2 rounded-sm border border-zinc-800/80 text-[11px] text-zinc-300">
-                      {evt.eventName === 'PublicHealthAlert' && (
-                        <div>
-                          Pathogen: <span className="text-rose-400 font-bold">{evt.payload.pathogenRef}</span>
-                          <div className="text-zinc-500 text-[10px] mt-0.5">Alert dispatched to CDC nodes</div>
-                        </div>
-                      )}
-
-                      {evt.eventName === 'QuarantineEnforced' && (
-                        <div>
-                          Patient: <span className="text-zinc-200">{formatAddress(evt.payload.patient)}</span>
-                          <div className="text-amber-400 text-[10px] mt-0.5">
-                            Release: {new Date(evt.payload.releaseTime * 1000).toLocaleDateString()}
-                          </div>
-                        </div>
-                      )}
-
-                      {evt.eventName === 'ConsultationLogged' && (
-                        <div>
-                          Doctor: <span className="text-zinc-200">{formatAddress(evt.payload.doctor)}</span>
-                          <div className="text-zinc-500 text-[10px] mt-0.5">
-                            Patient: {formatAddress(evt.payload.patient)}
-                          </div>
-                        </div>
-                      )}
-
-                      {evt.eventName === 'RoleAssigned' && (
-                        <div>
-                          Account: <span className="text-zinc-200">{formatAddress(evt.payload.account)}</span>
-                          <div className="text-teal-400 text-[10px] mt-0.5">Role granted: {evt.payload.role}</div>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="text-[9px] text-zinc-500 text-right">
-                      {new Date(evt.timestamp * 1000).toLocaleTimeString()}
-                    </div>
+            ) : (
+              alertEvents.map((evt) => (
+                <div key={evt.id} className="p-4 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {evt.eventName === 'PublicHealthAlert'
+                        ? 'Notifiable Pathogen Reported'
+                        : 'Isolation Protocol Issued'}
+                    </span>
+                    <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      {new Date(evt.timestamp * 1000).toLocaleDateString()}
+                    </span>
                   </div>
-                );
-              })}
-            </CardContent>
-          </Card>
-        </div>
-
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    {evt.payload.pathogenRef || evt.payload.pathogen || 'Communicable case'}{' '}
+                    {evt.payload.jurisdiction ? `· ${evt.payload.jurisdiction}` : ''}
+                  </p>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
       </div>
     </div>
   );

@@ -1,15 +1,63 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  APIProvider,
+  Map as GoogleMap,
+  AdvancedMarker,
+  Pin,
+  InfoWindow,
+  useMap,
+  useMapsLibrary,
+} from '@vis.gl/react-google-maps';
 import { JurisdictionStat } from '../types/hospital';
-import { Card, CardHeader, CardTitle, CardContent } from './ui/card';
+import { useTheme } from '../context/ThemeContext';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
-import { 
-  Crosshair, 
-  TrendingUp,
-  CheckCircle2,
+import {
+  Navigation,
+  Search,
+  Building2,
   MapPin,
-  Activity
+  Clock,
+  Route as RouteIcon,
+  X,
+  Star,
+  ExternalLink,
+  Crosshair,
+  Loader2,
 } from 'lucide-react';
+
+interface NearbyFacility {
+  id: string;
+  displayName: string;
+  formattedAddress: string;
+  location: { lat: number; lng: number };
+  rating?: number;
+  userRatingCount?: number;
+  isOpenNow?: boolean;
+  googleMapsURI?: string;
+}
+
+interface RouteSummary {
+  destinationName: string;
+  distanceText: string;
+  durationText: string;
+  originLabel: string;
+}
+
+interface MapPolyline {
+  setMap: (map: unknown) => void;
+}
+
+interface GmpPlaceResult {
+  id?: string;
+  displayName?: string | null;
+  formattedAddress?: string | null;
+  location?: { lat: () => number; lng: () => number } | null;
+  rating?: number | null;
+  userRatingCount?: number | null;
+  regularOpeningHours?: { periods?: unknown[] } | null;
+  googleMapsURI?: string | null;
+}
 
 interface RegionalMapWidgetProps {
   jurisdictions: JurisdictionStat[];
@@ -17,234 +65,704 @@ interface RegionalMapWidgetProps {
   onSelect: (id: string) => void;
 }
 
+function checkQuotaError(err: unknown) {
+  const msg =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null
+      ? JSON.stringify(err)
+      : String(err);
+  if (
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('OVER_QUERY_LIMIT') ||
+    msg.includes('QuotaExceeded') ||
+    msg.includes('OverQuotaMapError')
+  ) {
+    window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+  }
+}
+
+interface MapCanvasProps {
+  jurisdictions: JurisdictionStat[];
+  selectedId: string;
+  onSelect: (id: string) => void;
+  facilities: NearbyFacility[];
+  setFacilities: React.Dispatch<React.SetStateAction<NearbyFacility[]>>;
+  selectedFacility: NearbyFacility | null;
+  setSelectedFacility: React.Dispatch<React.SetStateAction<NearbyFacility | null>>;
+  isSearchingPlaces: boolean;
+  setIsSearchingPlaces: React.Dispatch<React.SetStateAction<boolean>>;
+  searchQuery: string;
+  searchTrigger: number;
+  routeSummary: RouteSummary | null;
+  setRouteSummary: React.Dispatch<React.SetStateAction<RouteSummary | null>>;
+  isComputingRoute: boolean;
+  setIsComputingRoute: React.Dispatch<React.SetStateAction<boolean>>;
+  routeError: string | null;
+  setRouteError: React.Dispatch<React.SetStateAction<string | null>>;
+  userOrigin: { lat: number; lng: number } | null;
+  clearRouteSignal: number;
+}
+
+const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
+  jurisdictions,
+  selectedId,
+  onSelect,
+  facilities,
+  setFacilities,
+  selectedFacility,
+  setSelectedFacility,
+  setIsSearchingPlaces,
+  searchQuery,
+  searchTrigger,
+  setRouteSummary,
+  isComputingRoute,
+  setIsComputingRoute,
+  setRouteError,
+  userOrigin,
+  clearRouteSignal,
+}) => {
+  const map = useMap();
+  const placesLib = useMapsLibrary('places');
+  const routesLib = useMapsLibrary('routes');
+  const { theme } = useTheme();
+
+  const [selectedOutbreakPin, setSelectedOutbreakPin] = useState<JurisdictionStat | null>(null);
+  const polylinesRef = useRef<MapPolyline[]>([]);
+
+  const selectedZone =
+    jurisdictions.find((j) => j.jurisdictionId === selectedId) || jurisdictions[0];
+
+  const clearPolylines = useCallback(() => {
+    polylinesRef.current.forEach((p) => p.setMap(null));
+    polylinesRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    clearPolylines();
+    setRouteSummary(null);
+    setRouteError(null);
+  }, [clearRouteSignal, clearPolylines, setRouteSummary, setRouteError]);
+
+  useEffect(() => {
+    return () => {
+      clearPolylines();
+    };
+  }, [clearPolylines]);
+
+  // Pan map when selected outbreak jurisdiction changes
+  useEffect(() => {
+    if (!map || !selectedZone) return;
+    map.panTo({ lat: selectedZone.lat, lng: selectedZone.lng });
+    map.setZoom(12);
+  }, [map, selectedZone]);
+
+  // Fetch nearby hospitals & medical clinics via Places API (New)
+  useEffect(() => {
+    if (!placesLib || !selectedZone) return;
+    let cancelled = false;
+
+    const loadNearbyHospitals = async () => {
+      setIsSearchingPlaces(true);
+      try {
+        const request = {
+          fields: [
+            'id',
+            'displayName',
+            'formattedAddress',
+            'location',
+            'rating',
+            'userRatingCount',
+            'regularOpeningHours',
+            'googleMapsURI',
+          ],
+          locationRestriction: {
+            center: { lat: selectedZone.lat, lng: selectedZone.lng },
+            radius: 15000,
+          },
+          includedPrimaryTypes: ['hospital', 'medical_clinic'],
+          maxResultCount: 10,
+        };
+
+        const { places } = (await (placesLib.Place as any).searchNearby(request)) as {
+          places?: GmpPlaceResult[];
+        };
+        if (cancelled) return;
+
+        const mapped: NearbyFacility[] = (places || [])
+          .filter((p): p is GmpPlaceResult & { location: { lat: () => number; lng: () => number } } => Boolean(p.location))
+          .map((p) => ({
+            id: p.id || `${p.location.lat()}-${p.location.lng()}`,
+            displayName: p.displayName || 'Medical Facility',
+            formattedAddress: p.formattedAddress || 'Address unavailable',
+            location: { lat: p.location.lat(), lng: p.location.lng() },
+            rating: p.rating ?? undefined,
+            userRatingCount: p.userRatingCount ?? undefined,
+            isOpenNow: p.regularOpeningHours?.periods ? true : undefined,
+            googleMapsURI: p.googleMapsURI ?? undefined,
+          }));
+
+        setFacilities(mapped);
+      } catch (err) {
+        checkQuotaError(err);
+        if (!cancelled) {
+          setFacilities([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsSearchingPlaces(false);
+        }
+      }
+    };
+
+    loadNearbyHospitals();
+    return () => {
+      cancelled = true;
+    };
+  }, [placesLib, selectedZone, setFacilities, setIsSearchingPlaces]);
+
+  // Execute custom text search for hospitals/clinics
+  useEffect(() => {
+    if (!placesLib || !searchQuery.trim() || searchTrigger === 0) return;
+    let cancelled = false;
+
+    const runTextSearch = async () => {
+      setIsSearchingPlaces(true);
+      try {
+        const request = {
+          textQuery: `${searchQuery.trim()} hospital clinic`,
+          fields: [
+            'id',
+            'displayName',
+            'formattedAddress',
+            'location',
+            'rating',
+            'userRatingCount',
+            'googleMapsURI',
+          ],
+          locationBias: selectedZone
+            ? { lat: selectedZone.lat, lng: selectedZone.lng }
+            : undefined,
+          maxResultCount: 10,
+        };
+
+        const { places } = (await (placesLib.Place as any).searchByText(request)) as {
+          places?: GmpPlaceResult[];
+        };
+        if (cancelled) return;
+
+        const mapped: NearbyFacility[] = (places || [])
+          .filter((p): p is GmpPlaceResult & { location: { lat: () => number; lng: () => number } } => Boolean(p.location))
+          .map((p) => ({
+            id: p.id || `${p.location.lat()}-${p.location.lng()}`,
+            displayName: p.displayName || 'Medical Facility',
+            formattedAddress: p.formattedAddress || 'Address unavailable',
+            location: { lat: p.location.lat(), lng: p.location.lng() },
+            rating: p.rating ?? undefined,
+            userRatingCount: p.userRatingCount ?? undefined,
+            googleMapsURI: p.googleMapsURI ?? undefined,
+          }));
+
+        setFacilities(mapped);
+        if (mapped.length > 0 && map) {
+          map.panTo(mapped[0].location);
+          map.setZoom(13);
+          setSelectedFacility(mapped[0]);
+        }
+      } catch (err) {
+        checkQuotaError(err);
+      } finally {
+        if (!cancelled) {
+          setIsSearchingPlaces(false);
+        }
+      }
+    };
+
+    runTextSearch();
+    return () => {
+      cancelled = true;
+    };
+  }, [placesLib, searchQuery, searchTrigger, selectedZone, map, setFacilities, setIsSearchingPlaces, setSelectedFacility]);
+
+  // Compute driving route via modern Routes API (Route.computeRoutes)
+  const handleGetDirections = useCallback(
+    async (facility: NearbyFacility) => {
+      if (!routesLib || !map) return;
+      setIsComputingRoute(true);
+      setRouteError(null);
+      clearPolylines();
+
+      const originCoords = userOrigin || {
+        lat: selectedZone.lat,
+        lng: selectedZone.lng,
+      };
+      const originLabel = userOrigin ? 'Your current location' : selectedZone.name;
+
+      try {
+        const RouteClass = (routesLib as any).Route;
+        const result = await RouteClass.computeRoutes({
+          origin: originCoords,
+          destination: facility.location,
+          travelMode: 'DRIVING',
+          fields: ['path', 'distanceMeters', 'durationMillis', 'localizedValues', 'viewport'],
+        });
+
+        const primaryRoute = result?.routes?.[0];
+        if (!primaryRoute) {
+          setRouteError('No drivable route found between these coordinates.');
+          return;
+        }
+
+        const polylines: MapPolyline[] = primaryRoute.createPolylines({
+          strokeColor: '#0F766E',
+          strokeWeight: 5,
+          strokeOpacity: 0.92,
+        });
+        polylines.forEach((p) => p.setMap(map));
+        polylinesRef.current = polylines;
+
+        if (primaryRoute.viewport) {
+          map.fitBounds(primaryRoute.viewport, 60);
+        }
+
+        const distanceText =
+          primaryRoute.localizedValues?.distance ||
+          (primaryRoute.distanceMeters
+            ? `${(primaryRoute.distanceMeters / 1000).toFixed(1)} km`
+            : 'Distance calculated');
+
+        const durationText =
+          primaryRoute.localizedValues?.duration ||
+          (primaryRoute.durationMillis
+            ? `${Math.max(1, Math.round(primaryRoute.durationMillis / 60000))} min`
+            : 'ETA calculated');
+
+        setRouteSummary({
+          destinationName: facility.displayName,
+          distanceText,
+          durationText,
+          originLabel,
+        });
+      } catch (err) {
+        checkQuotaError(err);
+        setRouteError('Unable to compute driving directions to this facility.');
+      } finally {
+        setIsComputingRoute(false);
+      }
+    },
+    [routesLib, map, userOrigin, selectedZone, clearPolylines, setIsComputingRoute, setRouteError, setRouteSummary]
+  );
+
+  // Listen for custom "route-to-facility" event from sidebar list
+  useEffect(() => {
+    const onRouteRequest = (e: Event) => {
+      const custom = e as CustomEvent<NearbyFacility>;
+      if (custom.detail) {
+        setSelectedFacility(custom.detail);
+        handleGetDirections(custom.detail);
+      }
+    };
+    window.addEventListener('hospichain-route-facility', onRouteRequest);
+    return () => window.removeEventListener('hospichain-route-facility', onRouteRequest);
+  }, [handleGetDirections, setSelectedFacility]);
+
+  return (
+    <GoogleMap
+      mapId="DEMO_MAP_ID"
+      internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
+      colorScheme={theme === 'dark' ? 'DARK' : 'LIGHT'}
+      defaultCenter={{ lat: selectedZone.lat, lng: selectedZone.lng }}
+      defaultZoom={11}
+      gestureHandling="greedy"
+      disableDefaultUI={false}
+      mapTypeControl={false}
+      streetViewControl={false}
+      className="w-full h-[460px]"
+    >
+      {/* Outbreak Jurisdiction Markers */}
+      {jurisdictions.map((zone) => {
+        const isCritical = zone.alertLevel === 'Critical';
+        const isElevated = zone.alertLevel === 'Elevated';
+        const bg = isCritical ? '#DC2626' : isElevated ? '#D97706' : '#0F766E';
+        const border = isCritical ? '#991B1B' : isElevated ? '#92400E' : '#115E59';
+
+        return (
+          <AdvancedMarker
+            key={zone.jurisdictionId}
+            position={{ lat: zone.lat, lng: zone.lng }}
+            title={`${zone.name} (${zone.activeCases} active cases)`}
+            onClick={() => {
+              onSelect(zone.jurisdictionId);
+              setSelectedOutbreakPin(zone);
+              setSelectedFacility(null);
+            }}
+          >
+            <Pin background={bg} borderColor={border} glyphColor="#FFFFFF" scale={zone.jurisdictionId === selectedId ? 1.2 : 1.0} />
+          </AdvancedMarker>
+        );
+      })}
+
+      {/* Live Nearby Hospital / Clinic Markers from Places API (New) */}
+      {facilities.map((facility) => (
+        <AdvancedMarker
+          key={facility.id}
+          position={facility.location}
+          title={facility.displayName}
+          onClick={() => {
+            setSelectedFacility(facility);
+            setSelectedOutbreakPin(null);
+          }}
+        >
+          <div className="flex items-center justify-center h-7 w-7 rounded-full bg-white dark:bg-slate-900 border-2 border-teal-700 dark:border-teal-400 shadow-md text-teal-700 dark:text-teal-300 cursor-pointer hover:scale-110 transition-transform">
+            <Building2 className="h-3.5 w-3.5" />
+          </div>
+        </AdvancedMarker>
+      ))}
+
+      {/* Outbreak Zone InfoWindow */}
+      {selectedOutbreakPin && (
+        <InfoWindow
+          position={{ lat: selectedOutbreakPin.lat, lng: selectedOutbreakPin.lng }}
+          onCloseClick={() => setSelectedOutbreakPin(null)}
+        >
+          <div className="p-1 max-w-[240px] text-slate-900 font-sans space-y-1.5">
+            <div className="font-semibold text-sm leading-snug">{selectedOutbreakPin.name}</div>
+            <div className="text-xs text-slate-600">{selectedOutbreakPin.focalPathogen}</div>
+            <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200">
+              <span>Active cases:</span>
+              <strong className="font-mono">{selectedOutbreakPin.activeCases} / {selectedOutbreakPin.thresholdMax}</strong>
+            </div>
+            <div className="flex items-center justify-between text-xs">
+              <span>Quarantined:</span>
+              <strong className="font-mono">{selectedOutbreakPin.quarantinedCount}</strong>
+            </div>
+          </div>
+        </InfoWindow>
+      )}
+
+      {/* Nearby Hospital InfoWindow with Directions Action */}
+      {selectedFacility && (
+        <InfoWindow
+          position={selectedFacility.location}
+          onCloseClick={() => setSelectedFacility(null)}
+        >
+          <div className="p-1 max-w-[260px] text-slate-900 font-sans space-y-2">
+            <div className="font-semibold text-sm leading-snug">{selectedFacility.displayName}</div>
+            <div className="text-xs text-slate-600 leading-relaxed">
+              {selectedFacility.formattedAddress}
+            </div>
+            {typeof selectedFacility.rating === 'number' && (
+              <div className="flex items-center gap-1 text-xs text-slate-700">
+                <Star className="h-3.5 w-3.5 text-amber-500 fill-amber-500" />
+                <span className="font-medium">{selectedFacility.rating.toFixed(1)}</span>
+                {selectedFacility.userRatingCount ? (
+                  <span className="text-slate-500">({selectedFacility.userRatingCount})</span>
+                ) : null}
+              </div>
+            )}
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => handleGetDirections(selectedFacility)}
+                disabled={isComputingRoute}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium cursor-pointer disabled:opacity-60"
+              >
+                <Navigation className="h-3.5 w-3.5" />
+                <span>{isComputingRoute ? 'Routing…' : 'Get Directions'}</span>
+              </button>
+              {selectedFacility.googleMapsURI && (
+                <a
+                  href={selectedFacility.googleMapsURI}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center p-1.5 rounded-md border border-slate-300 hover:bg-slate-100 text-slate-700"
+                  title="Open in Google Maps"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+            </div>
+          </div>
+        </InfoWindow>
+      )}
+    </GoogleMap>
+  );
+};
+
 export const RegionalMapWidget: React.FC<RegionalMapWidgetProps> = ({
   jurisdictions,
   selectedId,
   onSelect,
 }) => {
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
+  const [facilities, setFacilities] = useState<NearbyFacility[]>([]);
+  const [selectedFacility, setSelectedFacility] = useState<NearbyFacility | null>(null);
+  const [isSearchingPlaces, setIsSearchingPlaces] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchTrigger, setSearchTrigger] = useState(0);
+  const [routeSummary, setRouteSummary] = useState<RouteSummary | null>(null);
+  const [isComputingRoute, setIsComputingRoute] = useState(false);
+  const [routeError, setRouteError] = useState<string | null>(null);
+  const [userOrigin, setUserOrigin] = useState<{ lat: number; lng: number } | null>(null);
+  const [clearRouteSignal, setClearRouteSignal] = useState(0);
 
-  // Map coordinates (normalized SVG coordinate space 0-540 width, 0-340 height)
-  const zoneCoords: Record<string, { x: number; y: number; labelPos: 'top' | 'bottom' | 'right' | 'left' }> = {
-    'jur-1': { x: 410, y: 220, labelPos: 'right' }, // Enugu North
-    'jur-2': { x: 395, y: 175, labelPos: 'top' },   // Nsukka Urban
-    'jur-3': { x: 120, y: 260, labelPos: 'left' },  // Lagos Island
-    'jur-4': { x: 285, y: 140, labelPos: 'top' },   // Abuja FCT
+  const selectedZone =
+    jurisdictions.find((j) => j.jurisdictionId === selectedId) || jurisdictions[0];
+
+  const handleUseMyLocation = () => {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserOrigin({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+        });
+      },
+      () => {
+        setUserOrigin(null);
+      }
+    );
   };
 
-  const activeZone = jurisdictions.find(j => j.jurisdictionId === selectedId) || jurisdictions[0];
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (searchQuery.trim()) {
+      setSearchTrigger((prev) => prev + 1);
+    }
+  };
 
   return (
-    <Card className="rounded-sm p-5 space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-800 pb-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <Crosshair className="h-4 w-4 text-rose-500" />
-            <h3 className="text-sm font-bold text-white font-sans tracking-wide">
-              Epidemiological Geospatial Outbreak Surveillance
-            </h3>
-          </div>
-          <p className="text-[11px] text-zinc-400 mt-0.5 font-mono">
-            GEOPROCESSING NODE: TRANSMISSION VECTORS & QUARANTINE PERIMETERS
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3 text-xs font-mono">
-          <Badge variant="swiss" className="text-[9px]">
-            ▪ CRITICAL (&gt; THRESHOLD)
-          </Badge>
-          <Badge variant="warning" className="text-[9px]">
-            ▪ ELEVATED
-          </Badge>
-          <Badge variant="secondary" className="text-[9px]">
-            ▪ BASELINE
-          </Badge>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        
-        {/* SVG Interactive Map Canvas */}
-        <div className="lg:col-span-8 relative bg-zinc-950 rounded-sm border border-zinc-800 p-4 flex items-center justify-center overflow-hidden min-h-[300px]">
-          
-          {/* Subtle Grid Lines */}
-          <div 
-            className="absolute inset-0 opacity-15"
-            style={{
-              backgroundImage: 'radial-gradient(circle at 1px 1px, #f43f5e 1px, transparent 0)',
-              backgroundSize: '24px 24px',
-            }}
-          />
-
-          <svg
-            viewBox="0 0 540 340"
-            className="w-full h-auto max-h-[320px] select-none"
-          >
-            {/* Nigeria Regional Schematic Silhouette / Territory paths */}
-            <path
-              d="M 60,220 C 70,180 110,130 180,90 C 230,60 310,50 380,70 C 440,90 490,130 500,180 C 510,220 470,280 410,310 C 340,330 250,320 180,310 C 120,300 70,270 60,220 Z"
-              fill="#090a0f"
-              stroke="#27272a"
-              strokeWidth="2"
-              strokeDasharray="4 4"
-            />
-
-            {/* Connecting Transit Vectors */}
-            <line x1="120" y1="260" x2="285" y2="140" stroke="#3f3f46" strokeWidth="1.5" strokeDasharray="3 3" opacity="0.6" />
-            <line x1="285" y1="140" x2="410" y2="220" stroke="#3f3f46" strokeWidth="1.5" strokeDasharray="3 3" opacity="0.6" />
-            <line x1="395" y1="175" x2="410" y2="220" stroke="#e11d48" strokeWidth="2" opacity="0.8" />
-
-            {/* Render Nodes for Each Jurisdiction */}
-            {jurisdictions.map(jur => {
-              const coords = zoneCoords[jur.jurisdictionId] || { x: 270, y: 170, labelPos: 'top' };
-              const isSelected = selectedId === jur.jurisdictionId;
-              const isCritical = jur.alertLevel === 'Critical';
-              const isElevated = jur.alertLevel === 'Elevated';
-              const nodeColor = isCritical ? '#f43f5e' : isElevated ? '#fbbf24' : '#10b981';
-
-              return (
-                <g
-                  key={jur.jurisdictionId}
-                  className="cursor-pointer transition-all"
-                  onClick={() => onSelect(jur.jurisdictionId)}
-                  onMouseEnter={() => setHoveredId(jur.jurisdictionId)}
-                  onMouseLeave={() => setHoveredId(null)}
-                >
-                  {/* Containment Halo Ring */}
-                  <circle
-                    cx={coords.x}
-                    cy={coords.y}
-                    r={isSelected ? 32 : isCritical ? 26 : 20}
-                    fill={nodeColor}
-                    fillOpacity={isSelected ? 0.2 : 0.08}
-                    stroke={nodeColor}
-                    strokeWidth={isSelected ? 2 : 1}
-                    strokeOpacity={0.7}
-                    className={isCritical ? 'animate-pulse' : ''}
-                  />
-
-                  {/* Pulsing Outer Radar Ring */}
-                  {isCritical && (
-                    <circle
-                      cx={coords.x}
-                      cy={coords.y}
-                      r={42}
-                      fill="none"
-                      stroke={nodeColor}
-                      strokeWidth="1"
-                      strokeDasharray="2 2"
-                      opacity="0.4"
-                    />
-                  )}
-
-                  {/* Center Node Pin */}
-                  <circle
-                    cx={coords.x}
-                    cy={coords.y}
-                    r={isSelected ? 7 : 5}
-                    fill={nodeColor}
-                    stroke="#090a0f"
-                    strokeWidth="2"
-                  />
-
-                  {/* Node Label Text */}
-                  <text
-                    x={coords.x}
-                    y={coords.y + (coords.labelPos === 'bottom' ? 22 : coords.labelPos === 'top' ? -16 : 4)}
-                    textAnchor={coords.labelPos === 'right' ? 'start' : coords.labelPos === 'left' ? 'end' : 'middle'}
-                    dx={coords.labelPos === 'right' ? 14 : coords.labelPos === 'left' ? -14 : 0}
-                    fill={isSelected ? '#ffffff' : '#a1a1aa'}
-                    fontSize="11"
-                    fontFamily="Plus Jakarta Sans, sans-serif"
-                    fontWeight={isSelected ? '700' : '500'}
-                  >
-                    {jur.name.split(' ')[0]}
-                  </text>
-
-                  <text
-                    x={coords.x}
-                    y={coords.y + (coords.labelPos === 'bottom' ? 34 : coords.labelPos === 'top' ? -4 : 16)}
-                    textAnchor={coords.labelPos === 'right' ? 'start' : coords.labelPos === 'left' ? 'end' : 'middle'}
-                    dx={coords.labelPos === 'right' ? 14 : coords.labelPos === 'left' ? -14 : 0}
-                    fill={nodeColor}
-                    fontSize="9.5"
-                    fontFamily="JetBrains Mono, monospace"
-                    fontWeight="600"
-                  >
-                    {jur.activeCases} Cases ({jur.twentyFourHourTrend})
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-
-          {/* Map Controls Tooltip */}
-          <div className="absolute bottom-2.5 left-3 text-[10px] font-mono text-zinc-500">
-            Click jurisdiction node on vector map to inspect localized containment data
-          </div>
-        </div>
-
-        {/* Selected Jurisdiction Focus Panel (4 cols) */}
-        <div className="lg:col-span-4 bg-zinc-950 border border-zinc-800 rounded-sm p-4 flex flex-col justify-between">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] uppercase font-mono tracking-wider text-zinc-500">
-                DISTRICT FOCUS
-              </span>
-              <Badge
-                variant={activeZone.alertLevel === 'Critical' ? 'swiss' : activeZone.alertLevel === 'Elevated' ? 'warning' : 'secondary'}
-                className="font-mono text-[9px]"
+    <div className="space-y-4">
+      {/* Toolbar: Jurisdiction Selector + Hospital Search + Geolocation */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {jurisdictions.map((j) => {
+            const active = j.jurisdictionId === selectedId;
+            return (
+              <button
+                key={j.jurisdictionId}
+                type="button"
+                onClick={() => onSelect(j.jurisdictionId)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-teal-700 dark:bg-teal-500 text-white dark:text-slate-950 border-teal-700 dark:border-teal-500'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
               >
-                {activeZone.alertLevel} ALERT
-              </Badge>
-            </div>
+                {j.name.split(' ')[0]} {j.name.split(' ')[1] || ''}
+                <span className="ml-1.5 font-mono opacity-80">({j.activeCases})</span>
+              </button>
+            );
+          })}
+        </div>
 
-            <div>
-              <h4 className="font-bold text-white text-base leading-tight font-sans">{activeZone.name}</h4>
-              <div className="text-xs text-zinc-400 font-mono mt-0.5">{activeZone.state}</div>
-            </div>
-
-            <div className="space-y-2 pt-2 border-t border-zinc-800 text-xs font-mono">
-              <div className="flex justify-between items-center bg-zinc-900 p-2 rounded-sm border border-zinc-800">
-                <span className="text-zinc-500 text-[10px]">PRIMARY PATHOGEN</span>
-                <span className="text-rose-400 font-sans font-semibold text-right text-[11px] truncate max-w-[130px]">
-                  {activeZone.focalPathogen}
-                </span>
-              </div>
-
-              <div className="flex justify-between items-center bg-zinc-900 p-2 rounded-sm border border-zinc-800">
-                <span className="text-zinc-500 text-[10px]">ACTIVE ISOLATED</span>
-                <span className="text-white font-bold">{activeZone.quarantinedCount} / {activeZone.activeCases}</span>
-              </div>
-
-              <div className="flex justify-between items-center bg-zinc-900 p-2 rounded-sm border border-zinc-800">
-                <span className="text-zinc-500 text-[10px]">THRESHOLD SATURATION</span>
-                <span className={`font-bold ${activeZone.activeCases >= activeZone.thresholdMax ? 'text-rose-400' : 'text-emerald-400'}`}>
-                  {Math.round((activeZone.activeCases / activeZone.thresholdMax) * 100)}%
-                </span>
-              </div>
-
-              <div className="flex justify-between items-center bg-zinc-900 p-2 rounded-sm border border-zinc-800">
-                <span className="text-zinc-500 text-[10px]">24H CASE TRAJECTORY</span>
-                <span className="text-amber-400 font-bold">{activeZone.twentyFourHourTrend}</span>
-              </div>
-            </div>
+        <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
+          <div className="relative flex-1 sm:w-64">
+            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search hospitals or clinics…"
+              className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-600"
+            />
           </div>
+          <Button type="submit" variant="outline" size="sm" disabled={isSearchingPlaces}>
+            {isSearchingPlaces ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Search'}
+          </Button>
+          <Button
+            type="button"
+            variant={userOrigin ? 'primary' : 'outline'}
+            size="sm"
+            onClick={handleUseMyLocation}
+            title="Use my current location as route origin"
+          >
+            <Crosshair className="h-3.5 w-3.5" />
+          </Button>
+        </form>
+      </div>
 
-          <div className="pt-3 mt-3 border-t border-zinc-800">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => onSelect(activeZone.jurisdictionId)}
-              className="w-full gap-1.5 font-mono text-xs text-zinc-200"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5 text-rose-500" />
-              <span>Select {activeZone.name.split(' ')[0]} in Surveillance Table</span>
-            </Button>
+      {/* Active Route Summary Banner */}
+      {routeSummary && (
+        <div className="rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span className="font-semibold text-teal-950 dark:text-teal-200 flex items-center gap-1.5">
+              <RouteIcon className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+              <span>Route to {routeSummary.destinationName}</span>
+            </span>
+            <span className="text-slate-600 dark:text-slate-300">
+              From {routeSummary.originLabel}
+            </span>
+            <span className="font-mono font-semibold text-teal-800 dark:text-teal-300 flex items-center gap-1">
+              <MapPin className="h-3.5 w-3.5" />
+              {routeSummary.distanceText}
+            </span>
+            <span className="font-mono font-semibold text-teal-800 dark:text-teal-300 flex items-center gap-1">
+              <Clock className="h-3.5 w-3.5" />
+              {routeSummary.durationText}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setClearRouteSignal((s) => s + 1)}
+            className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+            <span>Clear route</span>
+          </button>
+        </div>
+      )}
+
+      {routeError && (
+        <div className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+          {routeError}
+        </div>
+      )}
+
+      {/* Map + Nearby Hospitals Directory Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Live Google Map */}
+        <div className="lg:col-span-8 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 relative min-h-[460px]">
+          {apiKey ? (
+            <APIProvider apiKey={apiKey} language="en">
+              <SurveillanceMapCanvas
+                jurisdictions={jurisdictions}
+                selectedId={selectedId}
+                onSelect={onSelect}
+                facilities={facilities}
+                setFacilities={setFacilities}
+                selectedFacility={selectedFacility}
+                setSelectedFacility={setSelectedFacility}
+                isSearchingPlaces={isSearchingPlaces}
+                setIsSearchingPlaces={setIsSearchingPlaces}
+                searchQuery={searchQuery}
+                searchTrigger={searchTrigger}
+                routeSummary={routeSummary}
+                setRouteSummary={setRouteSummary}
+                isComputingRoute={isComputingRoute}
+                setIsComputingRoute={setIsComputingRoute}
+                routeError={routeError}
+                setRouteError={setRouteError}
+                userOrigin={userOrigin}
+                clearRouteSignal={clearRouteSignal}
+              />
+            </APIProvider>
+          ) : (
+            <div className="h-[460px] flex flex-col items-center justify-center p-6 text-center text-sm text-slate-500 dark:text-slate-400">
+              <MapPin className="h-6 w-6 mb-2 text-slate-400" />
+              <p>Google Maps API key is required to load live surveillance mapping.</p>
+            </div>
+          )}
+
+          {/* Subtle Legend Overlay */}
+          <div className="absolute bottom-3 left-3 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-1.5 flex items-center gap-3 text-[11px] text-slate-700 dark:text-slate-300 shadow-xs">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-red-600" /> Critical
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-amber-500" /> Elevated
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-teal-700" /> Normal
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Building2 className="h-3 w-3 text-teal-700 dark:text-teal-400" /> Hospital
+            </span>
           </div>
         </div>
 
+        {/* Nearby Hospitals & Clinics Live List */}
+        <div className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col max-h-[460px]">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Nearby Care Facilities
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Around {selectedZone.name}
+              </p>
+            </div>
+            <Badge variant="secondary" className="font-mono">
+              {facilities.length}
+            </Badge>
+          </div>
+
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+            {isSearchingPlaces ? (
+              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400 flex flex-col items-center gap-2">
+                <Loader2 className="h-4 w-4 animate-spin text-teal-700 dark:text-teal-400" />
+                <span>Searching nearby hospitals…</span>
+              </div>
+            ) : facilities.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                No nearby medical facilities returned for this radius. Try searching a city or hospital name above.
+              </div>
+            ) : (
+              facilities.map((facility) => {
+                const isSelected = selectedFacility?.id === facility.id;
+                return (
+                  <div
+                    key={facility.id}
+                    className={`p-3.5 transition-colors ${
+                      isSelected
+                        ? 'bg-teal-50/60 dark:bg-teal-950/30'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedFacility(facility)}
+                        className="text-left min-w-0 flex-1 cursor-pointer"
+                      >
+                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                          {facility.displayName}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">
+                          {facility.formattedAddress}
+                        </div>
+                      </button>
+                      {typeof facility.rating === 'number' && (
+                        <span className="inline-flex items-center gap-0.5 text-[11px] font-mono text-slate-600 dark:text-slate-300 shrink-0">
+                          <Star className="h-3 w-3 text-amber-500 fill-amber-500" />
+                          {facility.rating.toFixed(1)}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          window.dispatchEvent(
+                            new CustomEvent('hospichain-route-facility', { detail: facility })
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-teal-700 hover:text-white dark:hover:bg-teal-500 dark:hover:text-slate-950 text-slate-700 dark:text-slate-200 text-[11px] font-medium transition-colors cursor-pointer"
+                      >
+                        <Navigation className="h-3 w-3" />
+                        <span>Directions</span>
+                      </button>
+                      {facility.googleMapsURI && (
+                        <a
+                          href={facility.googleMapsURI}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] text-teal-700 dark:text-teal-400 hover:underline"
+                        >
+                          <span>Maps</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
       </div>
-    </Card>
+    </div>
   );
 };

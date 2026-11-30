@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Mic, MicOff, Loader2, Check, AlertCircle } from 'lucide-react';
+import { Mic, Square, Loader2, AlertCircle } from 'lucide-react';
 
 interface AudioTranscriberProps {
   onTranscriptionComplete: (text: string) => void;
@@ -8,12 +8,12 @@ interface AudioTranscriberProps {
 
 export const AudioTranscriber: React.FC<AudioTranscriberProps> = ({
   onTranscriptionComplete,
-  buttonLabel = 'Voice Dictation (gemini-3.5-transcribe)',
+  buttonLabel = 'Dictate Notes',
 }) => {
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-  
+
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
 
@@ -23,58 +23,64 @@ export const AudioTranscriber: React.FC<AudioTranscriberProps> = ({
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       audioChunksRef.current = [];
 
-      const mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : 'audio/mp4';
+
+      const mediaRecorder = new MediaRecorder(stream, { mimeType });
       mediaRecorderRef.current = mediaRecorder;
 
-      mediaRecorder.ondataavailable = event => {
+      mediaRecorder.ondataavailable = (event) => {
         if (event.data.size > 0) {
           audioChunksRef.current.push(event.data);
         }
       };
 
       mediaRecorder.onstop = async () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        // Stop audio tracks
-        stream.getTracks().forEach(track => track.stop());
+        const audioBlob = new Blob(audioChunksRef.current, { type: mimeType });
+        stream.getTracks().forEach((track) => track.stop());
 
-        // Convert to Base64
         setIsProcessing(true);
         try {
           const reader = new FileReader();
           reader.readAsDataURL(audioBlob);
           reader.onloadend = async () => {
-            const base64Data = (reader.result as string).split(',')[1];
-            const response = await fetch('/api/transcribe', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                audioBase64: base64Data,
-                mimeType: 'audio/webm',
-              }),
-            });
+            try {
+              const resultStr = String(reader.result || '');
+              const base64Data = resultStr.split(',')[1];
+              const response = await fetch('/api/clinical/transcribe', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  audioBase64: base64Data,
+                  mimeType,
+                }),
+              });
 
-            const data = await response.json();
-            if (data.error) {
-              throw new Error(data.error);
-            }
+              const data = await response.json();
+              if (!response.ok || data.error) {
+                throw new Error(data.error || 'Unable to transcribe clinical dictation.');
+              }
 
-            if (data.transcription) {
-              onTranscriptionComplete(data.transcription);
+              if (data.transcription) {
+                onTranscriptionComplete(data.transcription);
+              }
+            } catch (innerErr: any) {
+              setError(innerErr?.message || 'Unable to transcribe audio');
+            } finally {
+              setIsProcessing(false);
             }
-            setIsProcessing(false);
           };
         } catch (err: any) {
-          console.error('Transcription error:', err);
-          setError(err.message || 'Failed to transcribe audio');
+          setError(err?.message || 'Unable to process audio');
           setIsProcessing(false);
         }
       };
 
       mediaRecorder.start(250);
       setIsRecording(true);
-    } catch (err: any) {
-      console.error('Microphone error:', err);
-      setError('Microphone access denied or unavailable');
+    } catch {
+      setError('Microphone permission is required for clinical dictation.');
     }
   };
 
@@ -86,23 +92,23 @@ export const AudioTranscriber: React.FC<AudioTranscriberProps> = ({
   };
 
   return (
-    <div className="inline-flex items-center gap-2">
+    <div className="inline-flex flex-wrap items-center gap-2">
       {!isRecording ? (
         <button
           type="button"
           onClick={startRecording}
           disabled={isProcessing}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-teal-500/30 bg-teal-950/40 hover:bg-teal-900/60 text-teal-300 text-xs font-medium transition-colors disabled:opacity-50"
-          title="Transcribe clinical symptoms or notes via microphone"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors disabled:opacity-50 cursor-pointer"
+          title="Dictate clinical notes using your microphone"
         >
           {isProcessing ? (
             <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>Transcribing with gemini-3.5-transcribe...</span>
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-600 dark:text-teal-400" />
+              <span>Transcribing audio…</span>
             </>
           ) : (
             <>
-              <Mic className="h-3.5 w-3.5" />
+              <Mic className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
               <span>{buttonLabel}</span>
             </>
           )}
@@ -111,16 +117,16 @@ export const AudioTranscriber: React.FC<AudioTranscriberProps> = ({
         <button
           type="button"
           onClick={stopRecording}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/50 bg-rose-950 text-rose-300 text-xs font-semibold animate-pulse transition-colors"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 text-xs font-medium transition-colors cursor-pointer"
         >
-          <MicOff className="h-3.5 w-3.5" />
-          <span>Stop Recording (Listening...)</span>
+          <Square className="h-3 w-3 fill-current" />
+          <span>Stop Dictation</span>
         </button>
       )}
 
       {error && (
-        <span className="text-[11px] text-rose-400 flex items-center gap-1">
-          <AlertCircle className="h-3 w-3" />
+        <span className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1">
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           <span>{error}</span>
         </span>
       )}
