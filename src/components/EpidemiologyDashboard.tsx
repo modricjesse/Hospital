@@ -65,16 +65,16 @@ export const EpidemiologyDashboard: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Regional Outbreak Surveillance
+            Global Health Surveillance &amp; Hospital Locator
           </h2>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Monitor active communicable disease clusters, locate nearby hospitals, and compute clinical transfer routes.
+            Find nearby hospitals anywhere on Earth, check local public health status across continents, and calculate live care routes.
           </p>
         </div>
 
         <Button variant="outline" size="sm" onClick={handleExportReport} className="self-start sm:self-auto">
           <Download className="h-4 w-4" />
-          <span>Export Bulletin</span>
+          <span>Export Global Bulletin</span>
         </Button>
       </div>
 
@@ -83,14 +83,16 @@ export const EpidemiologyDashboard: React.FC = () => {
         <Card>
           <CardContent className="p-5">
             <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-              <span>Active Communicable Cases</span>
+              <span>Monitored Global Cases</span>
               <Users className="h-4 w-4 text-teal-700 dark:text-teal-400" />
             </div>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
                 {totalActiveCases}
               </span>
-              <span className="text-xs text-slate-500 dark:text-slate-400">across 4 districts</span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                across {jurisdictions.length} global hubs
+              </span>
             </div>
           </CardContent>
         </Card>
@@ -98,7 +100,7 @@ export const EpidemiologyDashboard: React.FC = () => {
         <Card>
           <CardContent className="p-5">
             <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-              <span>Under Isolation Orders</span>
+              <span>Under Monitored Care</span>
               <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400" />
             </div>
             <div className="mt-2 flex items-baseline gap-2">
@@ -106,7 +108,7 @@ export const EpidemiologyDashboard: React.FC = () => {
                 {totalQuarantined}
               </span>
               <span className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
-                {Math.round((totalQuarantined / Math.max(1, totalActiveCases)) * 100)}% compliance
+                {Math.round((totalQuarantined / Math.max(1, totalActiveCases)) * 100)}% follow-up
               </span>
             </div>
           </CardContent>
@@ -115,7 +117,7 @@ export const EpidemiologyDashboard: React.FC = () => {
         <Card>
           <CardContent className="p-5">
             <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-              <span>Districts Above Threshold</span>
+              <span>Hubs Above Threshold</span>
               <AlertTriangle className="h-4 w-4 text-red-600 dark:text-red-400" />
             </div>
             <div className="mt-2 flex items-baseline gap-2">
@@ -123,7 +125,7 @@ export const EpidemiologyDashboard: React.FC = () => {
                 {criticalZones}
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                {selectedZone.name.split(' ')[0]} focal zone
+                {selectedZone.name.split(' ')[0]} selected
               </span>
             </div>
           </CardContent>
@@ -147,14 +149,14 @@ export const EpidemiologyDashboard: React.FC = () => {
         </Card>
       </div>
 
-      {/* Live Google Maps Platform Surveillance & Hospital Routing */}
+      {/* Live Worldwide Google Maps Platform Surveillance & Hospital Routing */}
       <Card>
         <CardHeader className="pb-4 border-b border-slate-100 dark:border-slate-800/80">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <CardTitle>Interactive Surveillance Map & Care Routing</CardTitle>
+              <CardTitle>Worldwide Hospital Locator &amp; Health Map</CardTitle>
               <CardDescription className="mt-1">
-                Inspect live outbreak districts, locate nearby hospitals, and calculate driving routes for patient referral.
+                Search any city or hospital on Earth, center on your live location, and calculate driving routes for urgent care.
               </CardDescription>
             </div>
             <Badge
@@ -179,19 +181,19 @@ export const EpidemiologyDashboard: React.FC = () => {
         </CardContent>
       </Card>
 
-      {/* D3.js Interactive Regional Pathogen Prevalence Heatmap */}
+      {/* D3.js Interactive Global Pathogen Prevalence Heatmap */}
       <PathogenHeatmapD3
         jurisdictions={jurisdictions}
         selectedJurisdiction={selectedJurisdiction}
         onSelectJurisdiction={setSelectedJurisdiction}
       />
 
-      {/* District Summary Table & Recent Surveillance Alerts */}
+      {/* Global Hub Summary Table & Recent Surveillance Alerts */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <Card className="lg:col-span-7 overflow-hidden">
           <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800/80">
-            <CardTitle>District Surveillance Metrics</CardTitle>
-            <CardDescription>Active case burden relative to regional containment thresholds</CardDescription>
+            <CardTitle>Global Health Network Hubs</CardTitle>
+            <CardDescription>Active case burden across partner cities worldwide</CardDescription>
           </CardHeader>
           <CardContent className="p-0">
             <div className="overflow-x-auto">

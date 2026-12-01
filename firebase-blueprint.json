@@ -2,7 +2,7 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "Authenticated user profile in Hospi-Chain",
+      "description": "Real authenticated user profile in Hospi-Chain Global",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Firebase Auth UID" },
@@ -10,19 +10,45 @@
         "displayName": { "type": "string", "maxLength": 120, "description": "Full name of the user" },
         "role": { "type": "string", "enum": ["Patient", "Doctor", "HealthOfficer", "Admin"], "description": "Assigned clinical role" },
         "walletAddress": { "type": "string", "maxLength": 64, "description": "Cryptographic credential identifier" },
+        "country": { "type": "string", "maxLength": 80, "description": "User country" },
+        "city": { "type": "string", "maxLength": 80, "description": "User city" },
+        "specialty": { "type": "string", "maxLength": 120, "description": "Clinician medical specialty" },
+        "facilityName": { "type": "string", "maxLength": 160, "description": "Hospital or clinic affiliation" },
+        "onboarded": { "type": "boolean", "description": "Whether first-time real profile setup is complete" },
+        "identityHash": { "type": "string", "maxLength": 128, "description": "SHA-256 identity genesis hash" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
       "required": ["uid", "email", "displayName", "role", "createdAt"]
     },
+    "BlockchainBlockRecord": {
+      "title": "BlockchainBlockRecord",
+      "description": "Immutable SHA-256 hash-chained hospital ledger block",
+      "type": "object",
+      "properties": {
+        "blockNumber": { "type": "number", "description": "Sequential block height" },
+        "blockHash": { "type": "string", "maxLength": 128, "description": "SHA-256 hash of block header and payload" },
+        "previousHash": { "type": "string", "maxLength": 128, "description": "SHA-256 hash of preceding block" },
+        "merkleRoot": { "type": "string", "maxLength": 128, "description": "Merkle root over block transactions" },
+        "validatorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID of authenticated sealing actor" },
+        "validatorName": { "type": "string", "maxLength": 120, "description": "Display name of sealing actor" },
+        "actionType": { "type": "string", "maxLength": 80, "description": "Clinical ledger event name" },
+        "summary": { "type": "string", "maxLength": 600, "description": "Human-readable sealed record summary" },
+        "txHash": { "type": "string", "maxLength": 128, "description": "Primary transaction hash" },
+        "nonce": { "type": "number", "description": "Block sealing nonce" },
+        "timestamp": { "type": "number", "description": "Unix millisecond timestamp" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["blockNumber", "blockHash", "previousHash", "merkleRoot", "validatorUid", "actionType", "txHash", "timestamp", "createdAt"]
+    },
     "Intake": {
       "title": "Intake",
-      "description": "Communicable disease symptom intake and triage submission",
+      "description": "Clinical symptom intake and triage submission",
       "type": "object",
       "properties": {
         "patientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID of the submitting patient" },
         "patientName": { "type": "string", "maxLength": 120, "description": "Name of the patient" },
         "patientAddress": { "type": "string", "maxLength": 64, "description": "Patient identifier" },
-        "category": { "type": "string", "maxLength": 80, "description": "Communicable disease category" },
+        "category": { "type": "string", "maxLength": 80, "description": "Symptom category" },
         "temperature": { "type": "number", "description": "Body temperature in Celsius" },
         "onsetDate": { "type": "string", "maxLength": 32, "description": "Symptom onset date" },
         "visibleSigns": { "type": "array", "description": "List of visible symptoms (max 12)" },
@@ -103,11 +129,15 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/User" },
-      "description": "User profiles indexed by Firebase Auth UID"
+      "description": "Real user profiles indexed by Firebase Auth UID"
+    },
+    "/blocks/{blockId}": {
+      "schema": { "$ref": "#/entities/BlockchainBlockRecord" },
+      "description": "Append-only immutable SHA-256 blockchain blocks"
     },
     "/intakes/{intakeId}": {
       "schema": { "$ref": "#/entities/Intake" },
-      "description": "Triage intakes and communicable clinical records"
+      "description": "Triage intakes and clinical records"
     },
     "/chats/{chatId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },

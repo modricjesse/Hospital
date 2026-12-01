@@ -72,10 +72,12 @@ export const GmailAssistantModal: React.FC<{
         }
       );
 
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
         setCachedAccessToken(null);
         setTokenVersion((v) => v + 1);
-        throw new Error('Your Gmail session expired. Click Authorize Gmail Access to reconnect.');
+        throw new Error(
+          'Gmail send & read permission is required. Click Authorize Gmail Access below and tick the Gmail checkboxes.'
+        );
       }
 
       const parsed = await safeParseJson<{ messages?: { id: string; threadId: string }[] }>(
@@ -83,7 +85,15 @@ export const GmailAssistantModal: React.FC<{
         `Unable to load inbox (${res.status})`
       );
       if (!parsed.ok || !parsed.data) {
-        throw new Error(parsed.error || `Unable to load inbox (${res.status})`);
+        const msg = parsed.error || `Unable to load inbox (${res.status})`;
+        if (msg.toLowerCase().includes('insufficient authentication scopes')) {
+          setCachedAccessToken(null);
+          setTokenVersion((v) => v + 1);
+          throw new Error(
+            'Gmail send & read permission is required. Click Authorize Gmail Access below and approve Gmail access.'
+          );
+        }
+        throw new Error(msg);
       }
       const list = parsed.data.messages || [];
 
@@ -148,16 +158,13 @@ export const GmailAssistantModal: React.FC<{
   const handleConfirmSend = async () => {
     const token = getCachedAccessToken();
     if (!token) {
-      addToast({
-        type: 'error',
-        title: 'Gmail Authorization Required',
-        message: 'Authorize Gmail access to dispatch clinical messages.',
-      });
       setConfirmingSend(false);
+      setErrorMsg('Authorize Gmail access to dispatch clinical emails.');
       return;
     }
 
     setIsSending(true);
+    setErrorMsg(null);
     try {
       const emailContent = [
         `To: ${recipient.trim()}`,
@@ -184,16 +191,29 @@ export const GmailAssistantModal: React.FC<{
         }
       );
 
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
         setCachedAccessToken(null);
         setTokenVersion((v) => v + 1);
         setConfirmingSend(false);
-        throw new Error('Gmail authorization expired. Re-authorize Gmail access and resend.');
+        const scopeErr =
+          'Gmail send permission was not granted on this session. Click Authorize Gmail Access to approve sending—your draft is saved.';
+        setErrorMsg(scopeErr);
+        throw new Error(scopeErr);
       }
 
       const parsed = await safeParseJson(res, 'Unable to send email via Gmail.');
       if (!parsed.ok) {
-        throw new Error(parsed.error || 'Unable to send email via Gmail.');
+        const errText = parsed.error || 'Unable to send email via Gmail.';
+        if (errText.toLowerCase().includes('insufficient authentication scopes')) {
+          setCachedAccessToken(null);
+          setTokenVersion((v) => v + 1);
+          setConfirmingSend(false);
+          setErrorMsg(
+            'Gmail send permission is needed. Click Authorize Gmail Access below—your message draft is preserved.'
+          );
+          throw new Error('Gmail send permission is required.');
+        }
+        throw new Error(errText);
       }
 
       addToast({
@@ -208,7 +228,7 @@ export const GmailAssistantModal: React.FC<{
     } catch (err: any) {
       addToast({
         type: 'error',
-        title: 'Dispatch Failed',
+        title: 'Dispatch Notice',
         message: err.message || 'Unable to send message.',
       });
     } finally {

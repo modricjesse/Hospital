@@ -24,6 +24,7 @@ import {
   ExternalLink,
   Crosshair,
   Loader2,
+  Globe,
 } from 'lucide-react';
 
 interface NearbyFacility {
@@ -87,6 +88,7 @@ interface MapCanvasProps {
   jurisdictions: JurisdictionStat[];
   selectedId: string;
   onSelect: (id: string) => void;
+  focusTarget: { lat: number; lng: number; label: string; zoom: number } | null;
   facilities: NearbyFacility[];
   setFacilities: React.Dispatch<React.SetStateAction<NearbyFacility[]>>;
   selectedFacility: NearbyFacility | null;
@@ -109,6 +111,7 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
   jurisdictions,
   selectedId,
   onSelect,
+  focusTarget,
   facilities,
   setFacilities,
   selectedFacility,
@@ -134,6 +137,10 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
   const selectedZone =
     jurisdictions.find((j) => j.jurisdictionId === selectedId) || jurisdictions[0];
 
+  const activeCenter = focusTarget
+    ? { lat: focusTarget.lat, lng: focusTarget.lng }
+    : { lat: selectedZone.lat, lng: selectedZone.lng };
+
   const clearPolylines = useCallback(() => {
     polylinesRef.current.forEach((p) => p.setMap(null));
     polylinesRef.current = [];
@@ -151,16 +158,16 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
     };
   }, [clearPolylines]);
 
-  // Pan map when selected outbreak jurisdiction changes
+  // Pan map smoothly whenever active center (user GPS or global hub) changes
   useEffect(() => {
-    if (!map || !selectedZone) return;
-    map.panTo({ lat: selectedZone.lat, lng: selectedZone.lng });
-    map.setZoom(12);
-  }, [map, selectedZone]);
+    if (!map) return;
+    map.panTo(activeCenter);
+    map.setZoom(focusTarget ? focusTarget.zoom : 11);
+  }, [map, activeCenter.lat, activeCenter.lng, focusTarget]);
 
-  // Fetch nearby hospitals & medical clinics via Places API (New)
+  // Fetch real nearby hospitals & clinics around active global coordinate via Places API (New)
   useEffect(() => {
-    if (!placesLib || !selectedZone) return;
+    if (!placesLib) return;
     let cancelled = false;
 
     const loadNearbyHospitals = async () => {
@@ -178,7 +185,7 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
             'googleMapsURI',
           ],
           locationRestriction: {
-            center: { lat: selectedZone.lat, lng: selectedZone.lng },
+            center: { lat: activeCenter.lat, lng: activeCenter.lng },
             radius: 15000,
           },
           includedPrimaryTypes: ['hospital', 'medical_clinic'],
@@ -191,7 +198,10 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
         if (cancelled) return;
 
         const mapped: NearbyFacility[] = (places || [])
-          .filter((p): p is GmpPlaceResult & { location: { lat: () => number; lng: () => number } } => Boolean(p.location))
+          .filter(
+            (p): p is GmpPlaceResult & { location: { lat: () => number; lng: () => number } } =>
+              Boolean(p.location)
+          )
           .map((p) => ({
             id: p.id || `${p.location.lat()}-${p.location.lng()}`,
             displayName: p.displayName || 'Medical Facility',
@@ -220,18 +230,24 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [placesLib, selectedZone, setFacilities, setIsSearchingPlaces]);
+  }, [placesLib, activeCenter.lat, activeCenter.lng, setFacilities, setIsSearchingPlaces]);
 
-  // Execute custom text search for hospitals/clinics
+  // Execute worldwide text search for ANY city, country, or hospital on Earth
   useEffect(() => {
     if (!placesLib || !searchQuery.trim() || searchTrigger === 0) return;
     let cancelled = false;
 
-    const runTextSearch = async () => {
+    const runGlobalTextSearch = async () => {
       setIsSearchingPlaces(true);
       try {
+        const trimmed = searchQuery.trim();
+        const hasMedicalWord = /hospital|clinic|medical|health|pharmacy|emergency|doctor/i.test(
+          trimmed
+        );
+        const textQuery = hasMedicalWord ? trimmed : `hospitals and clinics in ${trimmed}`;
+
         const request = {
-          textQuery: `${searchQuery.trim()} hospital clinic`,
+          textQuery,
           fields: [
             'id',
             'displayName',
@@ -241,9 +257,6 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
             'userRatingCount',
             'googleMapsURI',
           ],
-          locationBias: selectedZone
-            ? { lat: selectedZone.lat, lng: selectedZone.lng }
-            : undefined,
           maxResultCount: 10,
         };
 
@@ -253,7 +266,10 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
         if (cancelled) return;
 
         const mapped: NearbyFacility[] = (places || [])
-          .filter((p): p is GmpPlaceResult & { location: { lat: () => number; lng: () => number } } => Boolean(p.location))
+          .filter(
+            (p): p is GmpPlaceResult & { location: { lat: () => number; lng: () => number } } =>
+              Boolean(p.location)
+          )
           .map((p) => ({
             id: p.id || `${p.location.lat()}-${p.location.lng()}`,
             displayName: p.displayName || 'Medical Facility',
@@ -267,7 +283,7 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
         setFacilities(mapped);
         if (mapped.length > 0 && map) {
           map.panTo(mapped[0].location);
-          map.setZoom(13);
+          map.setZoom(12);
           setSelectedFacility(mapped[0]);
         }
       } catch (err) {
@@ -279,11 +295,11 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
       }
     };
 
-    runTextSearch();
+    runGlobalTextSearch();
     return () => {
       cancelled = true;
     };
-  }, [placesLib, searchQuery, searchTrigger, selectedZone, map, setFacilities, setIsSearchingPlaces, setSelectedFacility]);
+  }, [placesLib, searchQuery, searchTrigger, map, setFacilities, setIsSearchingPlaces, setSelectedFacility]);
 
   // Compute driving route via modern Routes API (Route.computeRoutes)
   const handleGetDirections = useCallback(
@@ -293,11 +309,8 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
       setRouteError(null);
       clearPolylines();
 
-      const originCoords = userOrigin || {
-        lat: selectedZone.lat,
-        lng: selectedZone.lng,
-      };
-      const originLabel = userOrigin ? 'Your current location' : selectedZone.name;
+      const originCoords = userOrigin || activeCenter;
+      const originLabel = userOrigin ? 'Your current location' : focusTarget?.label || selectedZone.name;
 
       try {
         const RouteClass = (routesLib as any).Route;
@@ -351,10 +364,20 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
         setIsComputingRoute(false);
       }
     },
-    [routesLib, map, userOrigin, selectedZone, clearPolylines, setIsComputingRoute, setRouteError, setRouteSummary]
+    [
+      routesLib,
+      map,
+      userOrigin,
+      activeCenter,
+      focusTarget,
+      selectedZone,
+      clearPolylines,
+      setIsComputingRoute,
+      setRouteError,
+      setRouteSummary,
+    ]
   );
 
-  // Listen for custom "route-to-facility" event from sidebar list
   useEffect(() => {
     const onRouteRequest = (e: Event) => {
       const custom = e as CustomEvent<NearbyFacility>;
@@ -372,15 +395,22 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
       mapId="DEMO_MAP_ID"
       internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
       colorScheme={theme === 'dark' ? 'DARK' : 'LIGHT'}
-      defaultCenter={{ lat: selectedZone.lat, lng: selectedZone.lng }}
-      defaultZoom={11}
+      defaultCenter={{ lat: activeCenter.lat, lng: activeCenter.lng }}
+      defaultZoom={4}
       gestureHandling="greedy"
       disableDefaultUI={false}
       mapTypeControl={false}
       streetViewControl={false}
       className="w-full h-[460px]"
     >
-      {/* Outbreak Jurisdiction Markers */}
+      {/* User Real-Time Location Marker */}
+      {userOrigin && (
+        <AdvancedMarker position={userOrigin} title="Your current location">
+          <div className="h-4 w-4 rounded-full bg-sky-600 border-2 border-white shadow-md" />
+        </AdvancedMarker>
+      )}
+
+      {/* Global Health Surveillance Hub Markers */}
       {jurisdictions.map((zone) => {
         const isCritical = zone.alertLevel === 'Critical';
         const isElevated = zone.alertLevel === 'Elevated';
@@ -391,14 +421,19 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
           <AdvancedMarker
             key={zone.jurisdictionId}
             position={{ lat: zone.lat, lng: zone.lng }}
-            title={`${zone.name} (${zone.activeCases} active cases)`}
+            title={`${zone.name}, ${zone.state} (${zone.activeCases} active cases)`}
             onClick={() => {
               onSelect(zone.jurisdictionId);
               setSelectedOutbreakPin(zone);
               setSelectedFacility(null);
             }}
           >
-            <Pin background={bg} borderColor={border} glyphColor="#FFFFFF" scale={zone.jurisdictionId === selectedId ? 1.2 : 1.0} />
+            <Pin
+              background={bg}
+              borderColor={border}
+              glyphColor="#FFFFFF"
+              scale={zone.jurisdictionId === selectedId ? 1.2 : 1.0}
+            />
           </AdvancedMarker>
         );
       })}
@@ -420,7 +455,7 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
         </AdvancedMarker>
       ))}
 
-      {/* Outbreak Zone InfoWindow */}
+      {/* Global Hub InfoWindow */}
       {selectedOutbreakPin && (
         <InfoWindow
           position={{ lat: selectedOutbreakPin.lat, lng: selectedOutbreakPin.lng }}
@@ -428,13 +463,16 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
         >
           <div className="p-1 max-w-[240px] text-slate-900 font-sans space-y-1.5">
             <div className="font-semibold text-sm leading-snug">{selectedOutbreakPin.name}</div>
-            <div className="text-xs text-slate-600">{selectedOutbreakPin.focalPathogen}</div>
+            <div className="text-xs text-slate-500">{selectedOutbreakPin.state}</div>
+            <div className="text-xs text-slate-700">{selectedOutbreakPin.focalPathogen}</div>
             <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200">
               <span>Active cases:</span>
-              <strong className="font-mono">{selectedOutbreakPin.activeCases} / {selectedOutbreakPin.thresholdMax}</strong>
+              <strong className="font-mono">
+                {selectedOutbreakPin.activeCases} / {selectedOutbreakPin.thresholdMax}
+              </strong>
             </div>
             <div className="flex items-center justify-between text-xs">
-              <span>Quarantined:</span>
+              <span>Monitored isolation:</span>
               <strong className="font-mono">{selectedOutbreakPin.quarantinedCount}</strong>
             </div>
           </div>
@@ -505,24 +543,55 @@ export const RegionalMapWidget: React.FC<RegionalMapWidgetProps> = ({
   const [isComputingRoute, setIsComputingRoute] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
   const [userOrigin, setUserOrigin] = useState<{ lat: number; lng: number } | null>(null);
+  const [focusTarget, setFocusTarget] = useState<{
+    lat: number;
+    lng: number;
+    label: string;
+    zoom: number;
+  } | null>(null);
+  const [isLocatingUser, setIsLocatingUser] = useState(false);
   const [clearRouteSignal, setClearRouteSignal] = useState(0);
 
   const selectedZone =
     jurisdictions.find((j) => j.jurisdictionId === selectedId) || jurisdictions[0];
 
-  const handleUseMyLocation = () => {
+  const locateUser = useCallback((silent = false) => {
     if (!navigator.geolocation) return;
+    if (!silent) setIsLocatingUser(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setUserOrigin({
+        const coords = {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
+        };
+        setUserOrigin(coords);
+        setFocusTarget({
+          ...coords,
+          label: 'Your Current Location',
+          zoom: 12,
         });
+        setIsLocatingUser(false);
       },
       () => {
-        setUserOrigin(null);
-      }
+        setIsLocatingUser(false);
+      },
+      { timeout: 6000 }
     );
+  }, []);
+
+  // Automatically center on the user's real location anywhere in the world when granted
+  useEffect(() => {
+    locateUser(true);
+  }, [locateUser]);
+
+  const handleSelectGlobalHub = (hub: JurisdictionStat) => {
+    onSelect(hub.jurisdictionId);
+    setFocusTarget({
+      lat: hub.lat,
+      lng: hub.lng,
+      label: `${hub.name}, ${hub.state}`,
+      zoom: 11,
+    });
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -532,55 +601,70 @@ export const RegionalMapWidget: React.FC<RegionalMapWidgetProps> = ({
     }
   };
 
+  const directoryLocationLabel = focusTarget?.label || `${selectedZone.name}, ${selectedZone.state}`;
+
   return (
     <div className="space-y-4">
-      {/* Toolbar: Jurisdiction Selector + Hospital Search + Geolocation */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* Global Search + Worldwide Multi-Continent Hub Selector */}
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <form onSubmit={handleSearchSubmit} className="flex items-center gap-2 flex-1 max-w-2xl">
+            <div className="relative flex-1">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search any city, country, or hospital worldwide (e.g. Tokyo, Paris, Toronto, Lagos)…"
+                className="w-full h-10 pl-9 pr-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-600"
+              />
+            </div>
+            <Button type="submit" variant="primary" size="sm" disabled={isSearchingPlaces}>
+              {isSearchingPlaces ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Search World'}
+            </Button>
+            <Button
+              type="button"
+              variant={userOrigin ? 'secondary' : 'outline'}
+              size="sm"
+              onClick={() => locateUser(false)}
+              disabled={isLocatingUser}
+              title="Center map on your real location anywhere on Earth"
+            >
+              {isLocatingUser ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Crosshair className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">Near Me</span>
+            </Button>
+          </form>
+
+          <div className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+            <Globe className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+            <span>Global Coverage Active</span>
+          </div>
+        </div>
+
+        {/* Quick Multi-Continent Hub Shortcuts */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
           {jurisdictions.map((j) => {
-            const active = j.jurisdictionId === selectedId;
+            const active = j.jurisdictionId === selectedId && focusTarget?.label !== 'Your Current Location';
             return (
               <button
                 key={j.jurisdictionId}
                 type="button"
-                onClick={() => onSelect(j.jurisdictionId)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                onClick={() => handleSelectGlobalHub(j)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-teal-700 dark:bg-teal-500 text-white dark:text-slate-950 border-teal-700 dark:border-teal-500'
                     : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
                 }`}
               >
-                {j.name.split(' ')[0]} {j.name.split(' ')[1] || ''}
-                <span className="ml-1.5 font-mono opacity-80">({j.activeCases})</span>
+                {j.name.split(' ')[0]} · {j.state}
               </button>
             );
           })}
         </div>
-
-        <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
-          <div className="relative flex-1 sm:w-64">
-            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search hospitals or clinics…"
-              className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-600"
-            />
-          </div>
-          <Button type="submit" variant="outline" size="sm" disabled={isSearchingPlaces}>
-            {isSearchingPlaces ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Search'}
-          </Button>
-          <Button
-            type="button"
-            variant={userOrigin ? 'primary' : 'outline'}
-            size="sm"
-            onClick={handleUseMyLocation}
-            title="Use my current location as route origin"
-          >
-            <Crosshair className="h-3.5 w-3.5" />
-          </Button>
-        </form>
       </div>
 
       {/* Active Route Summary Banner */}
@@ -622,7 +706,7 @@ export const RegionalMapWidget: React.FC<RegionalMapWidgetProps> = ({
 
       {/* Map + Nearby Hospitals Directory Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Live Google Map */}
+        {/* Live Global Google Map */}
         <div className="lg:col-span-8 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 relative min-h-[460px]">
           {apiKey ? (
             <APIProvider apiKey={apiKey} language="en">
@@ -630,6 +714,7 @@ export const RegionalMapWidget: React.FC<RegionalMapWidgetProps> = ({
                 jurisdictions={jurisdictions}
                 selectedId={selectedId}
                 onSelect={onSelect}
+                focusTarget={focusTarget}
                 facilities={facilities}
                 setFacilities={setFacilities}
                 selectedFacility={selectedFacility}
@@ -651,7 +736,7 @@ export const RegionalMapWidget: React.FC<RegionalMapWidgetProps> = ({
           ) : (
             <div className="h-[460px] flex flex-col items-center justify-center p-6 text-center text-sm text-slate-500 dark:text-slate-400">
               <MapPin className="h-6 w-6 mb-2 text-slate-400" />
-              <p>Google Maps API key is required to load live surveillance mapping.</p>
+              <p>Google Maps API key is required to load live global hospital mapping.</p>
             </div>
           )}
 
@@ -674,16 +759,16 @@ export const RegionalMapWidget: React.FC<RegionalMapWidgetProps> = ({
 
         {/* Nearby Hospitals & Clinics Live List */}
         <div className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col max-h-[460px]">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <div>
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+            <div className="min-w-0">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                Nearby Care Facilities
+                Nearby Hospitals &amp; Clinics
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Around {selectedZone.name}
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                {directoryLocationLabel}
               </p>
             </div>
-            <Badge variant="secondary" className="font-mono">
+            <Badge variant="secondary" className="font-mono shrink-0">
               {facilities.length}
             </Badge>
           </div>
@@ -696,7 +781,7 @@ export const RegionalMapWidget: React.FC<RegionalMapWidgetProps> = ({
               </div>
             ) : facilities.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                No nearby medical facilities returned for this radius. Try searching a city or hospital name above.
+                No medical facilities returned for this radius. Search any city or hospital name above.
               </div>
             ) : (
               facilities.map((facility) => {

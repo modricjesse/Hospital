@@ -20,24 +20,24 @@ import {
 
 const TERTIARY_CENTERS = [
   {
-    name: 'UNTH Ituku-Ozalla Virology & Containment Center',
-    specialist: 'Prof. Chinedu Okeke (Virology Lead)',
-    email: 'virology.transfer@unth.edu.ng',
+    name: 'St. Thomas International Biocontainment Center (London)',
+    specialist: 'Dr. Clara Henderson (Infectious Disease Lead)',
+    email: 'transfer.desk@hospichain-network.org',
   },
   {
-    name: 'ESUTH Parklane Emergency Rehydration Unit',
-    specialist: 'Dr. Chinelo Nwankwo (Emergency Medicine)',
-    email: 'emergency.intake@esuth.health.gov.ng',
+    name: 'Singapore General Infectious Care Wing (Singapore)',
+    specialist: 'Dr. Wei Chen (Emergency & Critical Care)',
+    email: 'emergency.intake@hospichain-network.org',
   },
   {
-    name: 'Federal Teaching Hospital Abakaliki Lassa Treatment Wing',
-    specialist: 'Dr. Uchechukwu Nnaji (Hemorrhagic Fever Unit)',
-    email: 'lassa.containment@fetha.gov.ng',
+    name: 'Johns Hopkins Global Referral Pavilion (Baltimore)',
+    specialist: 'Dr. Samuel Alvarez (Critical Care Medicine)',
+    email: 'referrals@hospichain-network.org',
   },
   {
-    name: 'National Hospital Abuja High-Isolation ICU',
-    specialist: 'Dr. Amina Bello (Critical Care Lead)',
-    email: 'icu.referrals@nationalhospital.gov.ng',
+    name: 'Charité University High-Isolation ICU (Berlin)',
+    specialist: 'Dr. Hannah Weber (Virology & Containment)',
+    email: 'icu.referrals@hospichain-network.org',
   },
 ];
 
@@ -64,7 +64,7 @@ export const HospitalReferralBoard: React.FC<{
   // Referral creation fields
   const [selectedIntakeId, setSelectedIntakeId] = useState('');
   const [patientName, setPatientName] = useState('');
-  const [originWard, setOriginWard] = useState('Enugu North Isolation Triage');
+  const [originWard, setOriginWard] = useState('Central Isolation Triage Unit');
   const [destinationHospital, setDestinationHospital] = useState(TERTIARY_CENTERS[0].name);
   const [receivingSpecialist, setReceivingSpecialist] = useState(
     TERTIARY_CENTERS[0].specialist

@@ -159,13 +159,13 @@ export const WebRtcConsultationModal: React.FC<WebRtcConsultationModalProps> = (
                   <div>
                     <div className="font-semibold text-white text-sm">
                       {currentUser.role === 'Doctor'
-                        ? activeSession?.patientName || 'Amaka Obi'
-                        : 'Dr. Emeka Okafor'}
+                        ? activeSession?.patientName || 'Active Patient'
+                        : activeSession?.doctorName || 'Dr. Maya Lin'}
                     </div>
                     <div className="text-xs text-slate-400 mt-0.5">
                       {currentUser.role === 'Doctor'
-                        ? 'Patient Feed · Enugu North'
-                        : 'Infectious Disease Specialist · ESUTH'}
+                        ? 'Patient Feed · Global Telehealth'
+                        : 'Attending Physician · Hospi-Chain Global'}
                     </div>
                   </div>
                 </div>

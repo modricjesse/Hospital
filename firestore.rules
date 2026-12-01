@@ -42,12 +42,46 @@ service cloud.firestore {
     // Entity Validation Blueprints
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt'])
-        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'walletAddress', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'walletAddress',
+          'country', 'city', 'specialty', 'facilityName', 'onboarded', 'identityHash',
+          'createdAt', 'updatedAt'
+        ])
         && data.uid is string && isValidId(data.uid) && data.uid == request.auth.uid
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && data.role in ['Patient', 'Doctor', 'HealthOfficer', 'Admin']
         && (!('walletAddress' in data) || (data.walletAddress is string && data.walletAddress.size() <= 64))
+        && (!('country' in data) || (data.country is string && data.country.size() <= 80))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 80))
+        && (!('specialty' in data) || (data.specialty is string && data.specialty.size() <= 120))
+        && (!('facilityName' in data) || (data.facilityName is string && data.facilityName.size() <= 160))
+        && (!('onboarded' in data) || data.onboarded is bool)
+        && (!('identityHash' in data) || (data.identityHash is string && data.identityHash.size() <= 128))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBlockRecord(data) {
+      return data.keys().hasAll([
+          'blockNumber', 'blockHash', 'previousHash', 'merkleRoot',
+          'validatorUid', 'actionType', 'txHash', 'timestamp', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'blockNumber', 'blockHash', 'previousHash', 'merkleRoot',
+          'validatorUid', 'validatorName', 'actionType', 'summary',
+          'txHash', 'nonce', 'timestamp', 'createdAt'
+        ])
+        && data.blockNumber is number && data.blockNumber >= 0
+        && data.blockHash is string && data.blockHash.size() >= 8 && data.blockHash.size() <= 128
+        && data.previousHash is string && data.previousHash.size() >= 8 && data.previousHash.size() <= 128
+        && data.merkleRoot is string && data.merkleRoot.size() >= 8 && data.merkleRoot.size() <= 128
+        && data.validatorUid is string && isValidId(data.validatorUid) && data.validatorUid == request.auth.uid
+        && (!('validatorName' in data) || (data.validatorName is string && data.validatorName.size() <= 120))
+        && data.actionType is string && data.actionType.size() >= 2 && data.actionType.size() <= 80
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 600))
+        && data.txHash is string && data.txHash.size() >= 8 && data.txHash.size() <= 128
+        && (!('nonce' in data) || data.nonce is number)
+        && data.timestamp is number
         && data.createdAt is timestamp;
     }
 
@@ -140,7 +174,7 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    // Users Collection (PII Isolated to Owner or Admin; prevent self-assigned elevated roles)
+    // Users Collection (PII Isolated to Owner or Admin; first-time profile setup prevents Admin escalation)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -148,7 +182,7 @@ service cloud.firestore {
         && isValidId(userId)
         && isOwner(userId)
         && isValidUser(incoming())
-        && incoming().role == 'Patient'
+        && incoming().role in ['Patient', 'Doctor']
         && incoming().createdAt == request.time;
       allow update: if isVerifiedUser()
         && isValidId(userId)
@@ -158,14 +192,29 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (isOwner(userId)
-            && incoming().role == existing().role
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'walletAddress', 'updatedAt'])
+            && incoming().role in ['Patient', 'Doctor']
+            && (existing().onboarded != true || incoming().role == existing().role)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'role', 'walletAddress', 'country', 'city',
+              'specialty', 'facilityName', 'onboarded', 'identityHash', 'updatedAt'
+            ])
             && incoming().updatedAt == request.time)
         );
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // Communicable Disease Intakes (Owner-scoped or Admin)
+    // Append-Only SHA-256 Blockchain Ledger Blocks (Tamper-Evident: Create & Read only)
+    match /blocks/{blockId} {
+      allow get: if isValidId(blockId) && isSignedIn() && (existing().validatorUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().validatorUid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(blockId)
+        && isValidBlockRecord(incoming())
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Clinical Symptom Intakes (Owner-scoped or Admin)
     match /intakes/{intakeId} {
       allow get: if isValidId(intakeId) && (
         (isSignedIn() && existing().patientId == request.auth.uid) || isAdmin()

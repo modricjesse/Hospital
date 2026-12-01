@@ -33,15 +33,20 @@ export default async function handler(req: ServerlessReq, res: ServerlessRes) {
       })
     );
 
+    if (contents.length === 0) {
+      res.status(400).json({ error: 'Please enter a message for the attending physician.' });
+      return;
+    }
+
     let systemInstruction =
       CLINICAL_SYSTEM_PROMPTS[specialty] || CLINICAL_SYSTEM_PROMPTS.clinical;
 
     if (profile === 'deep') {
       systemInstruction +=
-        ' Present a thorough differential diagnostic analysis with prioritized red-flag criteria, confirmatory laboratory recommendations, and step-by-step isolation precautions.';
+        ' Provide a thorough yet clear differential review with red-flag signs, suggested diagnostic tests, and practical next steps.';
     }
 
-    let chosenModel = 'gemini-4-hydrogen';
+    let chosenModel = 'gemini-3.1-flash-lite';
     const config: Record<string, unknown> = {
       systemInstruction,
     };
@@ -49,9 +54,11 @@ export default async function handler(req: ServerlessReq, res: ServerlessRes) {
     if (groundingMode === 'search') {
       chosenModel = 'gemini-4-hydrogen';
       config.tools = [{ googleSearch: {} }];
+      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
     } else if (groundingMode === 'maps') {
       chosenModel = 'gemini-4-hydrogen';
       config.tools = [{ googleMaps: {} }];
+      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
       if (
         userLocation &&
         typeof userLocation.latitude === 'number' &&
@@ -66,21 +73,37 @@ export default async function handler(req: ServerlessReq, res: ServerlessRes) {
           },
         };
       }
-    } else if (profile === 'rapid') {
-      chosenModel = 'gemini-3.1-flash-lite';
     } else if (profile === 'complex' || profile === 'deep') {
       chosenModel = 'gemini-4-hydrogen';
-      config.thinkingConfig = { thinkingLevel: ThinkingLevel.HIGH };
+      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
     } else {
-      chosenModel = 'gemini-4-hydrogen';
-      config.thinkingConfig = { thinkingLevel: ThinkingLevel.MEDIUM };
+      // Fast, high-availability physician conversation for standard and rapid profiles
+      chosenModel = 'gemini-3.1-flash-lite';
     }
 
-    const response = await ai.models.generateContent({
-      model: chosenModel,
-      contents,
-      config,
-    });
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: chosenModel,
+        contents,
+        config,
+      });
+    } catch (primaryErr: any) {
+      // Resilient fallback if gemini-4-hydrogen is experiencing temporary demand spikes
+      if (chosenModel !== 'gemini-3.1-flash-lite') {
+        const fallbackConfig: Record<string, unknown> = { systemInstruction };
+        if (groundingMode === 'search') {
+          fallbackConfig.tools = [{ googleSearch: {} }];
+        }
+        response = await ai.models.generateContent({
+          model: 'gemini-3.1-flash-lite',
+          contents,
+          config: fallbackConfig,
+        });
+      } else {
+        throw primaryErr;
+      }
+    }
 
     const groundingChunks =
       response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];

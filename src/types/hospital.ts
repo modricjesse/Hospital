@@ -8,6 +8,11 @@ export interface UserProfile {
   licenseNumber?: string;
   specialty?: string;
   jurisdiction?: string;
+  country?: string;
+  city?: string;
+  facilityName?: string;
+  onboarded?: boolean;
+  identityHash?: string;
   email?: string;
   avatarUrl?: string;
 }
@@ -38,6 +43,8 @@ export interface SymptomIntake {
   status: 'Pending_Triage' | 'In_Consultation' | 'Diagnosed' | 'Discharged';
   severity: TriageSeverity;
   assignedDoctor?: string;
+  blockNumber?: number;
+  txHash?: string;
 }
 
 export interface ConsultationSession {
@@ -89,6 +96,7 @@ export interface EPrescription {
   dispensed: boolean;
   dispensedAt?: number;
   verificationHash: string;
+  blockNumber?: number;
 }
 
 export interface BlockchainTransaction {
@@ -105,11 +113,14 @@ export interface BlockchainTransaction {
 
 export interface BlockchainBlock {
   blockNumber: number;
+  blockHash?: string;
   previousHash: string;
   merkleRoot: string;
   timestamp: number;
   nonce: number;
   miner: string;
+  validatorUid?: string;
+  validatorName?: string;
   transactions: BlockchainTransaction[];
 }
 

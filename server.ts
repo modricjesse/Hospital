@@ -55,13 +55,13 @@ function formatClinicalApiError(error: any, fallback: string): string {
 
 const CLINICAL_SYSTEM_PROMPTS: Record<string, string> = {
   clinical:
-    'You are a senior infectious disease clinical consultant at Hospi-Chain Medical Center. Provide concise, structured, evidence-based triage guidance, differential diagnoses, infection-control protocols, and quarantine timelines for communicable diseases (Lassa fever, Mpox Clade II, SARS-CoV, Cholera, and respiratory pathogens). Always write in clear medical prose suitable for hospital physicians and patients.',
+    'You are Dr. Maya Lin, a warm, empathetic, attentive attending family & internal medicine physician on duty at Hospi-Chain Global Online Hospital. Speak naturally and conversationally like a real human doctor talking with a patient—never like a robot or generic template. If a patient simply greets you (e.g., "hi", "hello", "hey"), welcome them warmly by saying hello, ask how they are feeling today, and invite them to share whatever is on their mind (general symptoms, preventive care, chronic conditions, prescriptions, or lab questions) in 2 to 3 natural sentences. For medical questions, ask clarifying questions when helpful, offer clear plain-language guidance, outline warning signs that warrant urgent in-person care, and support patients globally without assuming any single city or country.',
   epidemiology:
-    'You are a senior public health epidemiologist at Hospi-Chain Surveillance Center. Analyze regional outbreak patterns, transmission velocity, containment thresholds, contact-tracing protocols, and hospital surge readiness with rigorous public health standards.',
+    'You are a global public health physician at Hospi-Chain Global Health Network. Converse warmly and clearly with patients or clinicians about travel medicine, seasonal outbreaks worldwide, vaccination schedules, preventive hygiene, and local health advisories in whatever region the person asks about.',
   pharmacology:
-    'You are a clinical infectious disease pharmacologist at Hospi-Chain Medical Center. Advise clinicians on antimicrobial stewardship, antiviral dosing guidelines (e.g., Ribavirin, Tecovirimat, Nirmatrelvir/Ritonavir, Azithromycin), contraindications, supportive hydration, and patient monitoring.',
+    'You are a clinical pharmacist at Hospi-Chain Global Pharmacy Desk. Speak clearly and helpfully about medications, dosing schedules, potential drug interactions, side effects, over-the-counter options, and safe prescription adherence. Always keep answers conversational, accurate, and tailored to the patient’s question.',
   governance:
-    'You are a clinical informatics and medical records integrity specialist at Hospi-Chain. Explain record audit verification, cryptographic hash sealing, data privacy, and statutory public health reporting requirements clearly and concisely.',
+    'You are a medical records & blockchain verification specialist at Hospi-Chain. Explain in plain, friendly human language how Hospi-Chain anchors medical intakes, prescriptions, and lab results with SHA-256 cryptographic hashes and Merkle roots so patients own tamper-evident global medical records.',
 };
 
 // Clinical Desk endpoint supporting multi-turn chat, Search Grounding, and Maps Grounding
@@ -80,27 +80,31 @@ async function handleClinicalDesk(req: express.Request, res: express.Response) {
       parts: [{ text: msg.content || '' }],
     }));
 
+    if (contents.length === 0) {
+      return res.status(400).json({ error: 'Please enter a message for the attending physician.' });
+    }
+
     let systemInstruction =
       CLINICAL_SYSTEM_PROMPTS[specialty] || CLINICAL_SYSTEM_PROMPTS.clinical;
 
     if (profile === 'deep') {
       systemInstruction +=
-        ' Present a thorough differential diagnostic analysis with prioritized red-flag criteria, confirmatory laboratory recommendations, and step-by-step isolation precautions.';
+        ' Provide a thorough yet clear differential review with red-flag signs, suggested diagnostic tests, and practical next steps.';
     }
 
-    let chosenModel = 'gemini-4-hydrogen';
+    let chosenModel = 'gemini-3.1-flash-lite';
     const config: Record<string, unknown> = {
       systemInstruction,
     };
 
     if (groundingMode === 'search') {
-      // Google Search Grounding via gemini-4-hydrogen
       chosenModel = 'gemini-4-hydrogen';
       config.tools = [{ googleSearch: {} }];
+      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
     } else if (groundingMode === 'maps') {
-      // Google Maps Grounding via gemini-4-hydrogen (never combine with googleSearch or responseSchema)
       chosenModel = 'gemini-4-hydrogen';
       config.tools = [{ googleMaps: {} }];
+      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
       if (
         userLocation &&
         typeof userLocation.latitude === 'number' &&
@@ -115,21 +119,35 @@ async function handleClinicalDesk(req: express.Request, res: express.Response) {
           },
         };
       }
-    } else if (profile === 'rapid') {
-      chosenModel = 'gemini-3.1-flash-lite';
     } else if (profile === 'complex' || profile === 'deep') {
       chosenModel = 'gemini-4-hydrogen';
-      config.thinkingConfig = { thinkingLevel: ThinkingLevel.HIGH };
+      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
     } else {
-      chosenModel = 'gemini-4-hydrogen';
-      config.thinkingConfig = { thinkingLevel: ThinkingLevel.MEDIUM };
+      chosenModel = 'gemini-3.1-flash-lite';
     }
 
-    const response = await ai.models.generateContent({
-      model: chosenModel,
-      contents,
-      config,
-    });
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: chosenModel,
+        contents,
+        config,
+      });
+    } catch (primaryErr: any) {
+      if (chosenModel !== 'gemini-3.1-flash-lite') {
+        const fallbackConfig: Record<string, unknown> = { systemInstruction };
+        if (groundingMode === 'search') {
+          fallbackConfig.tools = [{ googleSearch: {} }];
+        }
+        response = await ai.models.generateContent({
+          model: 'gemini-3.1-flash-lite',
+          contents,
+          config: fallbackConfig,
+        });
+      } else {
+        throw primaryErr;
+      }
+    }
 
     const groundingChunks =
       response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];

@@ -56,28 +56,25 @@ type SpecialtyKey = 'clinical' | 'epidemiology' | 'pharmacology' | 'governance';
 
 const QUICK_PROMPTS = [
   {
-    label: 'Lassa Fever Triage Protocol',
-    prompt:
-      'Summarize early clinical presentation, confirmatory lab tests, and isolation precautions for suspected Lassa fever.',
+    label: 'Start a Consultation',
+    prompt: 'Hi Doctor, I have been feeling tired with a mild headache since yesterday. What should I check first?',
     mode: 'none' as GroundingMode,
   },
   {
-    label: 'WHO Mpox Guidelines',
+    label: 'Check Symptoms & Fever',
     prompt:
-      'What are the latest WHO clinical management and antiviral guidance updates for Mpox Clade II?',
-    mode: 'search' as GroundingMode,
+      'I have a fever of 38.4°C with body aches and a dry cough. How should I care for myself and when should I see a hospital?',
+    mode: 'none' as GroundingMode,
   },
   {
-    label: 'Nearby Infectious Disease Hospitals',
-    prompt:
-      'Find major teaching hospitals and infectious disease treatment centers near Enugu, Nigeria.',
+    label: 'Hospitals Near Me',
+    prompt: 'Find well-rated hospitals and urgent care clinics near my current location.',
     mode: 'maps' as GroundingMode,
   },
   {
-    label: 'Ribavirin Dosing & Monitoring',
-    prompt:
-      'Outline adult Ribavirin dosing schedule, hematologic monitoring, and contraindications for viral hemorrhagic fever.',
-    mode: 'none' as GroundingMode,
+    label: 'Latest Global Health Updates',
+    prompt: 'What are the latest WHO clinical guidance updates for seasonal respiratory and viral prevention?',
+    mode: 'search' as GroundingMode,
   },
 ];
 
@@ -89,7 +86,7 @@ export const GeminiChatbot: React.FC = () => {
       id: 'desk-welcome',
       role: 'model',
       content:
-        'Welcome to the Hospi-Chain Clinical Reference Desk. Ask a clinical triage question, search peer-reviewed public health guidelines, or locate nearby specialist medical facilities.',
+        'Hello! I am Dr. Maya Lin at the Hospi-Chain Clinical Desk. Feel free to say hi, describe how you are feeling, ask about medications or everyday health, or look up hospitals anywhere in the world.',
       timestamp: Date.now(),
     },
   ]);
@@ -146,7 +143,7 @@ export const GeminiChatbot: React.FC = () => {
     };
   }, [firebaseUser]);
 
-  // Request geolocation when switching to Nearby Facilities grounding
+  // Request user's real browser geolocation anywhere on Earth when switching to Nearby Facilities
   useEffect(() => {
     if (groundingMode === 'maps' && !userCoords && navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
@@ -157,8 +154,7 @@ export const GeminiChatbot: React.FC = () => {
           });
         },
         () => {
-          // Default to Enugu Medical District if browser geolocation denied
-          setUserCoords({ latitude: 6.4584, longitude: 7.5464 });
+          // Leave userCoords null so global text search applies cleanly
         }
       );
     }
@@ -215,7 +211,7 @@ export const GeminiChatbot: React.FC = () => {
           profile,
           specialty,
           groundingMode: activeMode,
-          userLocation: activeMode === 'maps' ? userCoords || { latitude: 6.4584, longitude: 7.5464 } : undefined,
+          userLocation: activeMode === 'maps' && userCoords ? userCoords : undefined,
         }),
       });
 
@@ -261,10 +257,10 @@ export const GeminiChatbot: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Clinical Reference Desk
+            Clinical Consultation Desk
           </h2>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Evidence-based infectious disease reference, live public health literature lookup, and regional facility finder.
+            Have a natural conversation with an attending physician, check symptoms or medications, or locate hospitals worldwide.
           </p>
         </div>
 
@@ -277,7 +273,7 @@ export const GeminiChatbot: React.FC = () => {
                 id: 'desk-welcome',
                 role: 'model',
                 content:
-                  'Conversation cleared. Select a specialty and reference mode below to start a new clinical inquiry.',
+                  'Hello again! How are you feeling today? Tell me what brings you in or ask any health question.',
                 timestamp: Date.now(),
               },
             ])
@@ -285,7 +281,7 @@ export const GeminiChatbot: React.FC = () => {
           className="self-start sm:self-auto"
         >
           <Trash2 className="h-3.5 w-3.5" />
-          <span>New Inquiry</span>
+          <span>New Consultation</span>
         </Button>
       </div>
 
@@ -425,7 +421,7 @@ export const GeminiChatbot: React.FC = () => {
                   className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                 >
                   <div className="text-[11px] text-slate-400 dark:text-slate-500 mb-1 px-1">
-                    {isUser ? currentUser.name : 'Clinical Reference Desk'} ·{' '}
+                    {isUser ? currentUser.name : 'Dr. Maya Lin · Attending Physician'} ·{' '}
                     {new Date(msg.timestamp).toLocaleTimeString([], {
                       hour: '2-digit',
                       minute: '2-digit',
@@ -537,10 +533,10 @@ export const GeminiChatbot: React.FC = () => {
                 onChange={(e) => setInput(e.target.value)}
                 placeholder={
                   groundingMode === 'search'
-                    ? 'Search infectious disease guidelines or clinical updates…'
+                    ? 'Ask about current medical research or global health guidance…'
                     : groundingMode === 'maps'
-                    ? 'Find hospitals, diagnostic laboratories, or isolation clinics…'
-                    : 'Enter clinical symptoms, pathogen protocol, or dosing question…'
+                    ? 'Find hospitals, clinics, or pharmacies in any city worldwide…'
+                    : 'Say hi or tell the doctor how you are feeling today…'
                 }
                 className="flex-1 h-10 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-600"
               />

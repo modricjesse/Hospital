@@ -34,29 +34,40 @@ setPersistence(auth, browserLocalPersistence).catch((err) => {
   console.warn('Unable to set browserLocalPersistence:', err);
 });
 
-// Clean Google Auth Provider with explicit account selection to prevent stale-session loops
+// Clean Google Auth Provider for general sign-in (explicit account picker prevents stale loops)
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-// Dedicated Gmail Clinical Dispatch provider (incremental OAuth, used only when opening Gmail Dispatch)
-export const gmailGoogleProvider = new GoogleAuthProvider();
-gmailGoogleProvider.addScope('https://mail.google.com/');
-gmailGoogleProvider.addScope('https://www.googleapis.com/auth/gmail.send');
-gmailGoogleProvider.addScope('https://www.googleapis.com/auth/gmail.readonly');
-gmailGoogleProvider.addScope('https://www.googleapis.com/auth/gmail.modify');
-gmailGoogleProvider.setCustomParameters({ prompt: 'consent select_account' });
+// Dedicated Gmail Workspace Provider (incremental OAuth with least-privilege Gmail scopes)
+export const GMAIL_OAUTH_SCOPES = [
+  'https://www.googleapis.com/auth/gmail.send',
+  'https://www.googleapis.com/auth/gmail.readonly',
+];
 
-// In-memory access token cache (never persisted to localStorage/sessionStorage)
-let cachedAccessToken: string | null = null;
+export const gmailGoogleProvider = new GoogleAuthProvider();
+GMAIL_OAUTH_SCOPES.forEach((scope) => gmailGoogleProvider.addScope(scope));
+gmailGoogleProvider.setCustomParameters({
+  prompt: 'consent select_account',
+  include_granted_scopes: 'true',
+});
+
+const PENDING_GMAIL_REDIRECT_KEY = 'hospichain_pending_gmail_oauth';
+
+// In-memory Gmail-scoped access token cache (NEVER populated from basic login, never persisted to storage)
+let cachedGmailAccessToken: string | null = null;
 let lastAuthError: unknown = null;
 
-export function setCachedAccessToken(token: string | null) {
-  cachedAccessToken = token;
+export function setCachedGmailAccessToken(token: string | null) {
+  cachedGmailAccessToken = token;
 }
 
-export function getCachedAccessToken(): string | null {
-  return cachedAccessToken;
+export function getCachedGmailAccessToken(): string | null {
+  return cachedGmailAccessToken;
 }
+
+// Backwards-compatible aliases used by GmailAssistantModal and HospitalContext
+export const setCachedAccessToken = setCachedGmailAccessToken;
+export const getCachedAccessToken = getCachedGmailAccessToken;
 
 export function getLastAuthError(): unknown {
   return lastAuthError;
@@ -91,74 +102,68 @@ export function formatFirebaseAuthError(error: unknown): AuthErrorDetails {
     case 'auth/unauthorized-domain':
       return {
         code,
-        title: 'Deployment Domain Not Authorized in Firebase',
-        message: `Your hosted domain (${currentHost}) must be listed under Authorized Domains in Firebase Console before Google Sign-In can complete. Copy the domain below, add it in Firebase Authentication Settings, then retry.`,
+        title: 'Domain Not Authorized',
+        message: `Add ${currentHost} to Firebase Authorized Domains, then retry sign-in.`,
         domainToAdd: currentHost,
         actionUrl: `https://console.firebase.google.com/project/${projectId}/authentication/settings`,
-        actionLabel: 'Open Firebase Authorized Domains',
+        actionLabel: 'Authorized Domains',
         canRetryWithRedirect: false,
       };
     case 'auth/popup-blocked':
       return {
         code,
-        title: 'Sign-In Popup Was Blocked',
-        message:
-          'Your browser blocked the Google Sign-In popup. Allow popups or use Full-Page Redirect Sign-In below.',
+        title: 'Popup Blocked',
+        message: 'Browser blocked the sign-in window. Use Redirect Sign-In instead.',
         canRetryWithRedirect: true,
       };
     case 'auth/popup-closed-by-user':
       return {
         code,
-        title: 'Sign-In Popup Closed Before Finishing',
-        message:
-          'The Google Sign-In popup closed before returning a session. On some mobile browsers or hosted domains, cross-window privacy rules close popups—use Full-Page Redirect Sign-In below or confirm this domain is in Firebase Authorized Domains.',
+        title: 'Sign-In Interrupted',
+        message: 'The popup closed before signing in. Try Redirect Sign-In below.',
         domainToAdd: currentHost && currentHost !== 'localhost' ? currentHost : undefined,
         actionUrl: `https://console.firebase.google.com/project/${projectId}/authentication/settings`,
-        actionLabel: 'Verify Authorized Domains',
+        actionLabel: 'Check Domains',
         canRetryWithRedirect: true,
       };
     case 'auth/cancelled-popup-request':
       return {
         code,
-        title: 'Sign-In Already in Progress',
-        message:
-          'A previous Google Sign-In window was superseded. Complete sign-in in the active window or retry with Full-Page Redirect.',
+        title: 'Sign-In Already Open',
+        message: 'Complete the active Google sign-in window or use Redirect Sign-In.',
         canRetryWithRedirect: true,
       };
     case 'auth/operation-not-allowed':
       return {
         code,
-        title: 'Google Sign-In Provider Disabled',
-        message:
-          'Google Sign-In is disabled in Firebase Authentication. Enable the Google provider under Sign-in method in Firebase Console.',
+        title: 'Google Provider Disabled',
+        message: 'Enable Google Sign-In in Firebase Authentication settings.',
         actionUrl: `https://console.firebase.google.com/project/${projectId}/authentication/providers`,
-        actionLabel: 'Enable Google Provider',
+        actionLabel: 'Enable Google',
       };
     case 'auth/internal-error':
     case 'auth/web-storage-unsupported':
       return {
         code,
-        title: 'Browser Storage or Popup Handoff Interrupted',
-        message:
-          'Browser privacy settings interrupted the popup handoff. Try Full-Page Redirect Sign-In below or verify third-party storage is not blocked.',
+        title: 'Browser Privacy Blocked Popup',
+        message: 'Use Full-Page Redirect Sign-In to complete authentication smoothly.',
         canRetryWithRedirect: true,
       };
     case 'auth/network-request-failed':
       return {
         code,
-        title: 'Network Connection Issue',
-        message:
-          'Could not reach Google Authentication servers. Check your internet connection or browser privacy blockers and try again.',
+        title: 'Connection Interrupted',
+        message: 'Check your network connection and retry Google Sign-In.',
         canRetryWithRedirect: true,
       };
     default:
       return {
         code,
-        title: 'Google Sign-In Error',
-        message: `${rawMessage} (${code})`,
+        title: 'Sign-In Notice',
+        message: rawMessage,
         domainToAdd: currentHost && currentHost !== 'localhost' ? currentHost : undefined,
         actionUrl: `https://console.firebase.google.com/project/${projectId}/authentication/settings`,
-        actionLabel: 'Check Firebase Auth Settings',
+        actionLabel: 'Auth Settings',
         canRetryWithRedirect: true,
       };
   }
@@ -178,7 +183,7 @@ const REDIRECT_FALLBACK_CODES = new Set([
 
 /**
  * Completes any pending signInWithRedirect result when the app boots.
- * Prevents redirect loops and recovers Gmail OAuth access tokens if present.
+ * Only populates the Gmail token if the redirect was explicitly initiated for Gmail scopes.
  */
 export async function completeRedirectSignIn(): Promise<{
   user: User | null;
@@ -189,35 +194,40 @@ export async function completeRedirectSignIn(): Promise<{
     if (!result) {
       return { user: null, error: null };
     }
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (credential?.accessToken) {
-      cachedAccessToken = credential.accessToken;
+    const wasGmailOAuth =
+      typeof window !== 'undefined' &&
+      window.sessionStorage?.getItem(PENDING_GMAIL_REDIRECT_KEY) === '1';
+
+    if (wasGmailOAuth) {
+      window.sessionStorage.removeItem(PENDING_GMAIL_REDIRECT_KEY);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (credential?.accessToken) {
+        cachedGmailAccessToken = credential.accessToken;
+      }
     }
     return { user: result.user, error: null };
   } catch (error: any) {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage?.removeItem(PENDING_GMAIL_REDIRECT_KEY);
+    }
     lastAuthError = error;
     return { user: null, error: formatFirebaseAuthError(error) };
   }
 }
 
 /**
- * Initiates Google Sign-In via popup with automatic fallback to full-page redirect
- * when browsers block popups or restrict cross-window openers (common on Vercel / Safari).
+ * Initiates basic Google Sign-In via popup with automatic fallback to full-page redirect.
+ * Deliberately does NOT cache the basic login access token as a Gmail token (prevents 403 insufficient scope errors).
  */
 export async function signInWithGoogle(): Promise<GoogleSignInOutcome> {
   lastAuthError = null;
   try {
     await setPersistence(auth, browserLocalPersistence).catch(() => {});
     const result = await signInWithPopup(auth, googleProvider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (credential?.accessToken) {
-      cachedAccessToken = credential.accessToken;
-    }
     return { user: result.user, redirected: false, error: null };
   } catch (error: any) {
     const code = error?.code || '';
 
-    // Automatically fall back to full-page redirect when popup cannot be opened
     if (REDIRECT_FALLBACK_CODES.has(code)) {
       try {
         await signInWithRedirect(auth, googleProvider);
@@ -254,7 +264,7 @@ export async function signInWithGoogleRedirect(): Promise<void> {
 
 /**
  * Incremental Gmail authorization for Clinical Dispatch.
- * Falls back cleanly to redirect if popup is blocked.
+ * Requests explicit gmail.send + gmail.readonly scopes and caches the resulting scoped token in memory.
  */
 export async function authorizeGmailWorkspace(): Promise<{
   user: User | null;
@@ -272,14 +282,17 @@ export async function authorizeGmailWorkspace(): Promise<{
       throw {
         code: 'auth/missing-gmail-token',
         message:
-          'Google did not return a Gmail access token. Please approve Gmail access in the consent dialog.',
+          'Google did not return Gmail permission. Please check the Gmail boxes in the Google consent screen.',
       };
     }
 
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken, redirected: false };
+    cachedGmailAccessToken = credential.accessToken;
+    return { user: result.user, accessToken: cachedGmailAccessToken, redirected: false };
   } catch (error: any) {
     if (REDIRECT_FALLBACK_CODES.has(error?.code || '')) {
+      if (typeof window !== 'undefined') {
+        window.sessionStorage?.setItem(PENDING_GMAIL_REDIRECT_KEY, '1');
+      }
       await signInWithRedirect(auth, gmailGoogleProvider);
       return { user: null, accessToken: null, redirected: true };
     }
