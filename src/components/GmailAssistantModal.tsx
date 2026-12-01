@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useHospital } from '../context/HospitalContext';
-import { getCachedAccessToken, auth } from '../firebase';
+import { getCachedAccessToken, setCachedAccessToken, auth } from '../firebase';
+import { safeParseJson } from '../lib/http';
+import { DispatchDraft } from '../types/hospital';
 import { Button } from './ui/button';
 import {
   Mail,
@@ -22,14 +24,16 @@ interface GmailMessage {
   date?: string;
 }
 
-export const GmailAssistantModal: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
-  isOpen,
-  onClose,
-}) => {
+export const GmailAssistantModal: React.FC<{
+  isOpen: boolean;
+  onClose: () => void;
+  initialDraft?: DispatchDraft | null;
+}> = ({ isOpen, onClose, initialDraft }) => {
   const { connectGmailAccess, isSigningIn, addToast } = useHospital();
   const [messages, setMessages] = useState<GmailMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'inbox' | 'compose'>('inbox');
+  const [tokenVersion, setTokenVersion] = useState(0);
 
   // Compose state
   const [recipient, setRecipient] = useState('');
@@ -41,7 +45,18 @@ export const GmailAssistantModal: React.FC<{ isOpen: boolean; onClose: () => voi
   const [isSending, setIsSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const accessToken = getCachedAccessToken();
+  // Apply pre-filled referral/clinical alert draft when opened with context
+  useEffect(() => {
+    if (isOpen && initialDraft) {
+      if (initialDraft.recipient) setRecipient(initialDraft.recipient);
+      if (initialDraft.subject) setSubject(initialDraft.subject);
+      if (initialDraft.body) setBody(initialDraft.body);
+      setActiveTab('compose');
+      setConfirmingSend(false);
+    }
+  }, [isOpen, initialDraft]);
+
+  const accessToken = tokenVersion >= 0 ? getCachedAccessToken() : null;
   const isGoogleAuthed = !!auth.currentUser && !!accessToken;
 
   const fetchInbox = useCallback(async () => {
@@ -56,11 +71,21 @@ export const GmailAssistantModal: React.FC<{ isOpen: boolean; onClose: () => voi
           headers: { Authorization: `Bearer ${token}` },
         }
       );
-      if (!res.ok) {
-        throw new Error(`Unable to load inbox (${res.status})`);
+
+      if (res.status === 401) {
+        setCachedAccessToken(null);
+        setTokenVersion((v) => v + 1);
+        throw new Error('Your Gmail session expired. Click Authorize Gmail Access to reconnect.');
       }
-      const data = await res.json();
-      const list = data.messages || [];
+
+      const parsed = await safeParseJson<{ messages?: { id: string; threadId: string }[] }>(
+        res,
+        `Unable to load inbox (${res.status})`
+      );
+      if (!parsed.ok || !parsed.data) {
+        throw new Error(parsed.error || `Unable to load inbox (${res.status})`);
+      }
+      const list = parsed.data.messages || [];
 
       const detailedMessages: GmailMessage[] = await Promise.all(
         list.map(async (msg: { id: string; threadId: string }) => {
@@ -71,7 +96,8 @@ export const GmailAssistantModal: React.FC<{ isOpen: boolean; onClose: () => voi
                 headers: { Authorization: `Bearer ${token}` },
               }
             );
-            const detail = await detailRes.json();
+            const detailParsed = await safeParseJson<any>(detailRes);
+            const detail = detailParsed.data || {};
             const headers = detail.payload?.headers || [];
             const subjectHeader =
               headers.find((h: any) => h.name === 'Subject')?.value || '(No Subject)';
@@ -124,8 +150,8 @@ export const GmailAssistantModal: React.FC<{ isOpen: boolean; onClose: () => voi
     if (!token) {
       addToast({
         type: 'error',
-        title: 'Google Sign-In Required',
-        message: 'Sign in with Google to dispatch clinical messages.',
+        title: 'Gmail Authorization Required',
+        message: 'Authorize Gmail access to dispatch clinical messages.',
       });
       setConfirmingSend(false);
       return;
@@ -158,9 +184,16 @@ export const GmailAssistantModal: React.FC<{ isOpen: boolean; onClose: () => voi
         }
       );
 
-      if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.error?.message || 'Unable to send email via Gmail.');
+      if (res.status === 401) {
+        setCachedAccessToken(null);
+        setTokenVersion((v) => v + 1);
+        setConfirmingSend(false);
+        throw new Error('Gmail authorization expired. Re-authorize Gmail access and resend.');
+      }
+
+      const parsed = await safeParseJson(res, 'Unable to send email via Gmail.');
+      if (!parsed.ok) {
+        throw new Error(parsed.error || 'Unable to send email via Gmail.');
       }
 
       addToast({
@@ -232,13 +265,17 @@ export const GmailAssistantModal: React.FC<{ isOpen: boolean; onClose: () => voi
                 disabled={isSigningIn}
                 onClick={async () => {
                   try {
-                    await connectGmailAccess();
-                    addToast({
-                      type: 'success',
-                      title: 'Gmail Connected',
-                      message: 'Gmail clinical dispatch is now authorized.',
-                    });
-                    fetchInbox();
+                    const token = await connectGmailAccess();
+                    if (token) {
+                      setTokenVersion((v) => v + 1);
+                      setErrorMsg(null);
+                      addToast({
+                        type: 'success',
+                        title: 'Gmail Connected',
+                        message: 'Gmail clinical dispatch is now authorized.',
+                      });
+                      fetchInbox();
+                    }
                   } catch (e: any) {
                     setErrorMsg(
                       e?.message ||

@@ -48,6 +48,56 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
       "required": ["userId", "role", "content", "timestamp", "createdAt"]
+    },
+    "WardBedAssignment": {
+      "title": "WardBedAssignment",
+      "description": "Isolation ward bed state and decontamination audit record",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID of recording clinician" },
+        "bedCode": { "type": "string", "maxLength": 32, "description": "Hospital bed identifier" },
+        "wing": { "type": "string", "maxLength": 80, "description": "Isolation ward wing" },
+        "status": { "type": "string", "enum": ["Available", "Occupied", "Decontamination", "Reserved"], "description": "Bed status" },
+        "patientName": { "type": "string", "maxLength": 120, "description": "Assigned patient name" },
+        "pathogenPrecaution": { "type": "string", "maxLength": 120, "description": "Infection control precaution" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["ownerId", "bedCode", "wing", "status", "createdAt"]
+    },
+    "LabOrder": {
+      "title": "LabOrder",
+      "description": "Diagnostic laboratory order and specimen chain-of-custody record",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID of ordering clinician" },
+        "accessionNumber": { "type": "string", "maxLength": 48, "description": "Specimen accession number" },
+        "patientName": { "type": "string", "maxLength": 120, "description": "Patient name" },
+        "panelName": { "type": "string", "maxLength": 120, "description": "Diagnostic panel name" },
+        "specimenType": { "type": "string", "maxLength": 80, "description": "Specimen type" },
+        "priority": { "type": "string", "enum": ["Routine", "Urgent", "STAT"], "description": "Order urgency" },
+        "status": { "type": "string", "enum": ["Ordered", "Collected", "In_Analysis", "Result_Verified"], "description": "Lifecycle stage" },
+        "resultSummary": { "type": "string", "maxLength": 1000, "description": "Verified lab result" },
+        "isPanicValue": { "type": "boolean", "description": "Critical panic alert flag" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["ownerId", "accessionNumber", "patientName", "panelName", "specimenType", "priority", "status", "isPanicValue", "createdAt"]
+    },
+    "HospitalReferral": {
+      "title": "HospitalReferral",
+      "description": "Inter-hospital emergency referral and ambulance transfer record",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID of initiating clinician" },
+        "referralCode": { "type": "string", "maxLength": 48, "description": "Transfer reference code" },
+        "patientName": { "type": "string", "maxLength": 120, "description": "Patient name" },
+        "destinationHospital": { "type": "string", "maxLength": 160, "description": "Receiving tertiary facility" },
+        "acuity": { "type": "string", "enum": ["Standard", "Urgent", "Critical_ICU"], "description": "Transfer acuity tier" },
+        "ambulanceUnit": { "type": "string", "maxLength": 64, "description": "Assigned ambulance callsign" },
+        "handoverSummary": { "type": "string", "maxLength": 2000, "description": "Clinical handover summary" },
+        "status": { "type": "string", "enum": ["Requested", "Accepted", "En_Route", "Admitted"], "description": "Transfer lifecycle status" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["ownerId", "referralCode", "patientName", "destinationHospital", "acuity", "ambulanceUnit", "handoverSummary", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -62,6 +112,18 @@
     "/chats/{chatId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Multi-turn Clinical Desk conversation history"
+    },
+    "/wardBeds/{bedId}": {
+      "schema": { "$ref": "#/entities/WardBedAssignment" },
+      "description": "Isolation ward bed assignments and decontamination logs"
+    },
+    "/labOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/LabOrder" },
+      "description": "Diagnostic laboratory orders and verified results"
+    },
+    "/hospitalReferrals/{referralId}": {
+      "schema": { "$ref": "#/entities/HospitalReferral" },
+      "description": "Inter-hospital emergency referral and ambulance transfer dispatches"
     }
   }
 }

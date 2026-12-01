@@ -87,6 +87,59 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidWardBed(data) {
+      return data.keys().hasAll(['ownerId', 'bedCode', 'wing', 'status', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'bedCode', 'wing', 'status', 'patientName', 'pathogenPrecaution', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.bedCode is string && data.bedCode.size() >= 1 && data.bedCode.size() <= 32
+        && data.wing is string && data.wing.size() >= 1 && data.wing.size() <= 80
+        && data.status in ['Available', 'Occupied', 'Decontamination', 'Reserved']
+        && (!('patientName' in data) || (data.patientName is string && data.patientName.size() <= 120))
+        && (!('pathogenPrecaution' in data) || (data.pathogenPrecaution is string && data.pathogenPrecaution.size() <= 120))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLabOrder(data) {
+      return data.keys().hasAll([
+          'ownerId', 'accessionNumber', 'patientName', 'panelName', 'specimenType',
+          'priority', 'status', 'isPanicValue', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'accessionNumber', 'patientName', 'panelName', 'specimenType',
+          'priority', 'status', 'resultSummary', 'isPanicValue', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.accessionNumber is string && data.accessionNumber.size() >= 2 && data.accessionNumber.size() <= 48
+        && data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 120
+        && data.panelName is string && data.panelName.size() >= 1 && data.panelName.size() <= 120
+        && data.specimenType is string && data.specimenType.size() >= 1 && data.specimenType.size() <= 80
+        && data.priority in ['Routine', 'Urgent', 'STAT']
+        && data.status in ['Ordered', 'Collected', 'In_Analysis', 'Result_Verified']
+        && (!('resultSummary' in data) || (data.resultSummary is string && data.resultSummary.size() <= 1000))
+        && data.isPanicValue is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidHospitalReferral(data) {
+      return data.keys().hasAll([
+          'ownerId', 'referralCode', 'patientName', 'destinationHospital',
+          'acuity', 'ambulanceUnit', 'handoverSummary', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'referralCode', 'patientName', 'destinationHospital',
+          'acuity', 'ambulanceUnit', 'handoverSummary', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.referralCode is string && data.referralCode.size() >= 2 && data.referralCode.size() <= 48
+        && data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 120
+        && data.destinationHospital is string && data.destinationHospital.size() >= 2 && data.destinationHospital.size() <= 160
+        && data.acuity in ['Standard', 'Urgent', 'Critical_ICU']
+        && data.ambulanceUnit is string && data.ambulanceUnit.size() >= 2 && data.ambulanceUnit.size() <= 64
+        && data.handoverSummary is string && data.handoverSummary.size() <= 2000
+        && data.status in ['Requested', 'Accepted', 'En_Route', 'Admitted']
+        && data.createdAt is timestamp;
+    }
+
     // Users Collection (PII Isolated to Owner or Admin; prevent self-assigned elevated roles)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -149,6 +202,85 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isValidId(chatId) && isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    // Isolation Ward Bed Assignments
+    match /wardBeds/{bedId} {
+      allow get: if isValidId(bedId) && (
+        (isSignedIn() && existing().ownerId == request.auth.uid) || isAdmin()
+      );
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(bedId)
+        && isValidWardBed(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(bedId)
+        && isValidWardBed(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'patientName', 'pathogenPrecaution', 'updatedAt'])
+            && incoming().updatedAt == request.time)
+        );
+      allow delete: if isValidId(bedId) && isAdmin();
+    }
+
+    // Laboratory & Diagnostic Orders
+    match /labOrders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        (isSignedIn() && existing().ownerId == request.auth.uid) || isAdmin()
+      );
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidLabOrder(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'Ordered'
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidLabOrder(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid
+            && existing().status != 'Result_Verified'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resultSummary', 'isPanicValue', 'updatedAt'])
+            && incoming().updatedAt == request.time)
+        );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Inter-Hospital Referrals & Ambulance Dispatches
+    match /hospitalReferrals/{referralId} {
+      allow get: if isValidId(referralId) && (
+        (isSignedIn() && existing().ownerId == request.auth.uid) || isAdmin()
+      );
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(referralId)
+        && isValidHospitalReferral(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'Requested'
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(referralId)
+        && isValidHospitalReferral(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid
+            && existing().status != 'Admitted'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ambulanceUnit', 'handoverSummary', 'updatedAt'])
+            && incoming().updatedAt == request.time)
+        );
+      allow delete: if isValidId(referralId) && isAdmin();
     }
 
     // Startup Connectivity Check Document (read-only)

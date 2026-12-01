@@ -182,6 +182,15 @@ async function handleClinicalDesk(req: express.Request, res: express.Response) {
   }
 }
 
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    runtime: 'express-ws',
+    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    timestamp: Date.now(),
+  });
+});
+
 app.post('/api/clinical/desk', handleClinicalDesk);
 app.post('/api/chat', handleClinicalDesk);
 

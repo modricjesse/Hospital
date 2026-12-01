@@ -11,6 +11,16 @@ import {
   BlockchainEvent,
   JurisdictionStat,
   TriageSeverity,
+  WardBed,
+  WardWing,
+  BedStatus,
+  LabOrder,
+  LabOrderPriority,
+  LabOrderStatus,
+  MedicationStock,
+  HospitalReferral,
+  ReferralAcuity,
+  ReferralStatus,
 } from '../types/hospital';
 import { computeSha256, computeMerkleRoot, syncComputePseudoHash } from '../utils/crypto';
 import { ToastMessage } from '../components/Toast';
@@ -21,7 +31,8 @@ import {
   testFirestoreConnection,
   setCachedAccessToken,
   signInWithGoogle as firebaseSignInWithGoogle,
-  getLastAuthError,
+  signInWithGoogleRedirect as firebaseSignInWithGoogleRedirect,
+  completeRedirectSignIn,
   authorizeGmailWorkspace,
   formatFirebaseAuthError,
   AuthErrorDetails,
@@ -53,8 +64,10 @@ interface HospitalContextType {
 
   // Firebase Auth & State
   firebaseUser: FirebaseUser | null;
-  signInWithGoogle: () => Promise<void>;
-  connectGmailAccess: () => Promise<string>;
+  isAuthReady: boolean;
+  signInWithGoogle: () => Promise<boolean>;
+  signInWithGoogleRedirect: () => Promise<void>;
+  connectGmailAccess: () => Promise<string | null>;
   signOutFirebase: () => Promise<void>;
   isSigningIn: boolean;
   authError: AuthErrorDetails | null;
@@ -68,6 +81,56 @@ interface HospitalContextType {
   prescriptions: EPrescription[];
   jurisdictions: JurisdictionStat[];
   activeSession: ConsultationSession | null;
+
+  // Hospital Operations Modules
+  wardBeds: WardBed[];
+  labOrders: LabOrder[];
+  medicationStock: MedicationStock[];
+  hospitalReferrals: HospitalReferral[];
+
+  assignPatientToBed: (params: {
+    bedId: string;
+    patientName: string;
+    patientIntakeId?: string;
+    pathogenPrecaution: string;
+  }) => Promise<void>;
+  updateBedStatus: (bedId: string, status: BedStatus) => Promise<void>;
+  addIsolationBed: (params: {
+    bedCode: string;
+    wing: WardWing;
+    airChangesPerHour: number;
+  }) => Promise<void>;
+
+  createLabOrder: (params: {
+    patientName: string;
+    patientIntakeId?: string;
+    panelName: string;
+    specimenType: string;
+    priority: LabOrderPriority;
+  }) => Promise<LabOrder>;
+  advanceLabOrderStatus: (orderId: string, nextStatus: LabOrderStatus) => Promise<void>;
+  verifyLabOrderResult: (
+    orderId: string,
+    resultSummary: string,
+    isPanicValue: boolean
+  ) => Promise<void>;
+
+  restockMedication: (stockId: string, addUnits: number) => void;
+
+  createHospitalReferral: (params: {
+    patientName: string;
+    patientIntakeId?: string;
+    originWard: string;
+    destinationHospital: string;
+    receivingSpecialist: string;
+    receivingEmail: string;
+    acuity: ReferralAcuity;
+    ambulanceUnit: string;
+    etaMinutes: number;
+    pathogenSuspicion: string;
+    handoverSummary: string;
+  }) => Promise<HospitalReferral>;
+  advanceReferralStatus: (referralId: string, nextStatus: ReferralStatus) => Promise<void>;
 
   // Actions
   submitSymptomIntake: (
@@ -579,6 +642,265 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     },
   ]);
 
+  const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
+
+  // Hospital Operations State Stores
+  const [wardBeds, setWardBeds] = useState<WardBed[]>([
+    {
+      id: 'bed-icu-01',
+      bedCode: 'ISO-ICU-01',
+      wing: 'Negative-Pressure ICU',
+      negativePressureOk: true,
+      airChangesPerHour: 14,
+      status: 'Occupied',
+      patientName: 'Amaka Obi',
+      patientIntakeId: 'intake-1001',
+      pathogenPrecaution: 'Viral Hemorrhagic — Airborne & Contact',
+      attendingDoctor: 'Dr. Emeka Okafor',
+      lastSanitizedAt: Date.now() - 3600000 * 14,
+      updatedAt: Date.now() - 3600000 * 2,
+    },
+    {
+      id: 'bed-icu-02',
+      bedCode: 'ISO-ICU-02',
+      wing: 'Negative-Pressure ICU',
+      negativePressureOk: true,
+      airChangesPerHour: 15,
+      status: 'Available',
+      lastSanitizedAt: Date.now() - 3600000 * 3,
+      updatedAt: Date.now() - 3600000 * 3,
+    },
+    {
+      id: 'bed-icu-03',
+      bedCode: 'ISO-ICU-03',
+      wing: 'Negative-Pressure ICU',
+      negativePressureOk: true,
+      airChangesPerHour: 12,
+      status: 'Decontamination',
+      pathogenPrecaution: 'UV-C & Peroxide Fogging Cycle',
+      lastSanitizedAt: Date.now() - 3600000 * 28,
+      updatedAt: Date.now() - 1800000,
+    },
+    {
+      id: 'bed-hc-01',
+      bedCode: 'ISO-HC-04',
+      wing: 'High-Containment Isolation',
+      negativePressureOk: true,
+      airChangesPerHour: 12,
+      status: 'Occupied',
+      patientName: 'Chidi Nwosu',
+      patientIntakeId: 'intake-1002',
+      pathogenPrecaution: 'Mpox Clade II — Contact & Droplet',
+      attendingDoctor: 'Dr. Emeka Okafor',
+      lastSanitizedAt: Date.now() - 3600000 * 19,
+      updatedAt: Date.now() - 3600000 * 4,
+    },
+    {
+      id: 'bed-hc-02',
+      bedCode: 'ISO-HC-05',
+      wing: 'High-Containment Isolation',
+      negativePressureOk: true,
+      airChangesPerHour: 13,
+      status: 'Available',
+      lastSanitizedAt: Date.now() - 3600000 * 5,
+      updatedAt: Date.now() - 3600000 * 5,
+    },
+    {
+      id: 'bed-hc-03',
+      bedCode: 'ISO-HC-06',
+      wing: 'High-Containment Isolation',
+      negativePressureOk: true,
+      airChangesPerHour: 12,
+      status: 'Reserved',
+      patientName: 'Incoming Transfer — Nsukka General',
+      pathogenPrecaution: 'Suspected Viral Hemorrhagic Fever',
+      lastSanitizedAt: Date.now() - 3600000 * 2,
+      updatedAt: Date.now() - 1200000,
+    },
+    {
+      id: 'bed-sd-01',
+      bedCode: 'RESP-SD-07',
+      wing: 'Step-Down Respiratory',
+      negativePressureOk: true,
+      airChangesPerHour: 10,
+      status: 'Available',
+      lastSanitizedAt: Date.now() - 3600000 * 6,
+      updatedAt: Date.now() - 3600000 * 6,
+    },
+    {
+      id: 'bed-sd-02',
+      bedCode: 'RESP-SD-08',
+      wing: 'Step-Down Respiratory',
+      negativePressureOk: true,
+      airChangesPerHour: 10,
+      status: 'Occupied',
+      patientName: 'Nneka Igwe',
+      pathogenPrecaution: 'Acute Respiratory — Droplet',
+      attendingDoctor: 'Dr. Ngozi Eze',
+      lastSanitizedAt: Date.now() - 3600000 * 30,
+      updatedAt: Date.now() - 3600000 * 7,
+    },
+  ]);
+
+  const [labOrders, setLabOrders] = useState<LabOrder[]>([
+    {
+      id: 'lab-901',
+      accessionNumber: 'ACC-2026-4401',
+      patientName: 'Amaka Obi',
+      patientIntakeId: 'intake-1001',
+      orderingDoctor: 'Dr. Emeka Okafor',
+      panelName: 'Lassa Virus Quantitative RT-PCR',
+      specimenType: 'EDTA Whole Blood',
+      priority: 'STAT',
+      status: 'Result_Verified',
+      resultSummary: 'DETECTED (Ct 23.4) — Early Viremia; Ribavirin protocol indicated.',
+      isPanicValue: true,
+      orderedAt: Date.now() - 3600000 * 5,
+      updatedAt: Date.now() - 3600000 * 2,
+    },
+    {
+      id: 'lab-902',
+      accessionNumber: 'ACC-2026-4402',
+      patientName: 'Chidi Nwosu',
+      patientIntakeId: 'intake-1002',
+      orderingDoctor: 'Dr. Emeka Okafor',
+      panelName: 'Mpox Clade II Orthopox PCR Swab',
+      specimenType: 'Vesicular Lesion Swab',
+      priority: 'Urgent',
+      status: 'In_Analysis',
+      isPanicValue: false,
+      orderedAt: Date.now() - 3600000 * 3,
+      updatedAt: Date.now() - 3600000 * 1,
+    },
+    {
+      id: 'lab-903',
+      accessionNumber: 'ACC-2026-4403',
+      patientName: 'Ifeoma Ugwu',
+      patientIntakeId: 'intake-1003',
+      orderingDoctor: 'Dr. Emeka Okafor',
+      panelName: 'Cholera Rapid Antigen & Stool Culture',
+      specimenType: 'Rectal Swab / Cary-Blair',
+      priority: 'STAT',
+      status: 'Collected',
+      isPanicValue: false,
+      orderedAt: Date.now() - 3600000 * 2,
+      updatedAt: Date.now() - 2700000,
+    },
+    {
+      id: 'lab-904',
+      accessionNumber: 'ACC-2026-4404',
+      patientName: 'Amaka Obi',
+      patientIntakeId: 'intake-1001',
+      orderingDoctor: 'Dr. Emeka Okafor',
+      panelName: 'CBC, Platelets & Hepatic Transaminases (AST/ALT)',
+      specimenType: 'Venous Serum + EDTA',
+      priority: 'Urgent',
+      status: 'Ordered',
+      isPanicValue: false,
+      orderedAt: Date.now() - 1800000,
+      updatedAt: Date.now() - 1800000,
+    },
+  ]);
+
+  const [medicationStock, setMedicationStock] = useState<MedicationStock[]>([
+    {
+      id: 'med-ribavirin',
+      medicationName: 'Ribavirin IV 200mg/mL (Lassa Protocol)',
+      category: 'Antiviral',
+      lotNumber: 'LOT-RBV-8841',
+      expiryDate: '2027-09-30',
+      unitsAvailable: 34,
+      reorderThreshold: 15,
+      dosageUnit: 'vials',
+      stewardshipNote: 'Requires baseline hemoglobin & renal function verification before loading dose.',
+    },
+    {
+      id: 'med-tecovirimat',
+      medicationName: 'Tecovirimat (TPOXX) 200mg Capsules',
+      category: 'Antiviral',
+      lotNumber: 'LOT-TPX-5120',
+      expiryDate: '2027-06-15',
+      unitsAvailable: 12,
+      reorderThreshold: 18,
+      dosageUnit: 'packs',
+      stewardshipNote: 'Administer within 30 minutes of a moderate-to-high-fat meal for absorption.',
+    },
+    {
+      id: 'med-paxlovid',
+      medicationName: 'Nirmatrelvir 300mg / Ritonavir 100mg',
+      category: 'Antiviral',
+      lotNumber: 'LOT-NRM-2049',
+      expiryDate: '2027-03-31',
+      unitsAvailable: 48,
+      reorderThreshold: 20,
+      dosageUnit: 'courses',
+      stewardshipNote: 'Screen CYP3A4 drug-drug interactions and eGFR prior to dispensing.',
+    },
+    {
+      id: 'med-azithromycin',
+      medicationName: 'Azithromycin 500mg Oral / IV',
+      category: 'Antibiotic',
+      lotNumber: 'LOT-AZM-3902',
+      expiryDate: '2027-11-20',
+      unitsAvailable: 86,
+      reorderThreshold: 25,
+      dosageUnit: 'blisters',
+      stewardshipNote: 'Single-dose 1g option for severe Vibrio cholerae after oral rehydration.',
+    },
+    {
+      id: 'med-ors',
+      medicationName: 'WHO Low-Osmolarity Oral Rehydration Salts',
+      category: 'Supportive Care',
+      lotNumber: 'LOT-ORS-7714',
+      expiryDate: '2028-04-01',
+      unitsAvailable: 210,
+      reorderThreshold: 60,
+      dosageUnit: 'sachets',
+      stewardshipNote: 'First-line fluid resuscitation for acute watery diarrhea and febrile dehydration.',
+    },
+  ]);
+
+  const [hospitalReferrals, setHospitalReferrals] = useState<HospitalReferral[]>([
+    {
+      id: 'ref-501',
+      referralCode: 'REF-ENG-881',
+      patientName: 'Amaka Obi',
+      patientIntakeId: 'intake-1001',
+      originWard: 'Enugu North Isolation Triage',
+      destinationHospital: 'UNTH Ituku-Ozalla Virology & Containment Center',
+      receivingSpecialist: 'Prof. Chinedu Okeke (Virology Lead)',
+      receivingEmail: 'virology.transfer@unth.edu.ng',
+      acuity: 'Critical_ICU',
+      ambulanceUnit: 'EMS-BIO-02 (Negative-Pressure Pod)',
+      etaMinutes: 22,
+      pathogenSuspicion: 'Confirmed Lassa Fever (Stage 1 Viremia)',
+      handoverSummary:
+        'Temp 39.2 C, RT-PCR positive (Ct 23.4), IV Ribavirin loading initiated. Hemodynamically stable on 2L O2; requires BSL-3 negative-pressure ICU monitoring.',
+      status: 'En_Route',
+      createdAt: Date.now() - 3600000 * 1.5,
+      updatedAt: Date.now() - 900000,
+    },
+    {
+      id: 'ref-502',
+      referralCode: 'REF-ENG-882',
+      patientName: 'Ifeoma Ugwu',
+      patientIntakeId: 'intake-1003',
+      originWard: 'Awgu District Health Post',
+      destinationHospital: 'ESUTH Parklane Emergency Rehydration Unit',
+      receivingSpecialist: 'Dr. Chinelo Nwankwo (Emergency Medicine)',
+      receivingEmail: 'emergency.intake@esuth.health.gov.ng',
+      acuity: 'Urgent',
+      ambulanceUnit: 'EMS-RAPID-07',
+      etaMinutes: 35,
+      pathogenSuspicion: 'Suspected Acute Cholera with Moderate Dehydration',
+      handoverSummary:
+        'Acute watery diarrhea x 8 episodes, Ringers Lactate 1L running, stool swab collected (ACC-2026-4403). Requesting isolation bay and electrolyte panel.',
+      status: 'Accepted',
+      createdAt: Date.now() - 3600000 * 0.8,
+      updatedAt: Date.now() - 600000,
+    },
+  ]);
+
   // Authenticated helper to hydrate persisted clinical records from server
   const hydrateRecordsFromServer = useCallback(async (user: FirebaseUser) => {
     setRecordSyncStatus('saving');
@@ -672,15 +994,36 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   }, [firebaseUser, hydrateRecordsFromServer, addToast]);
 
-  // Initialize Firebase connection and auth listener
+  // Initialize Firebase connection, redirect-result completion, and auth listener
   useEffect(() => {
+    let active = true;
+
     testFirestoreConnection().then((connected) => {
-      setIsFirebaseConnected(connected);
+      if (active) setIsFirebaseConnected(connected);
+    });
+
+    // Complete any pending signInWithRedirect result on page load (critical for Vercel / Safari)
+    completeRedirectSignIn().then(({ user, error }) => {
+      if (!active) return;
+      if (error) {
+        setAuthError(error);
+      } else if (user) {
+        setAuthError(null);
+        addToast({
+          type: 'success',
+          title: 'Signed In with Google',
+          message: `Welcome, ${user.displayName || user.email || 'Clinician'}. Your clinical workspace is synchronized.`,
+        });
+      }
     });
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
       setFirebaseUser(user);
+      setIsAuthReady(true);
+
       if (user) {
+        setAuthError(null);
         const isElevated = user.email === 'modricjesse@gmail.com';
         const userProfile: UserProfile = {
           id: user.uid,
@@ -711,15 +1054,15 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             await setDoc(userRef, {
               uid: user.uid,
               email: user.email || 'user@hospi-chain.org',
-              displayName: user.displayName || 'Clinical User',
+              displayName: (user.displayName || 'Clinical User').slice(0, 120),
               role: 'Patient',
-              walletAddress: userProfile.walletAddress,
+              walletAddress: userProfile.walletAddress.slice(0, 64),
               createdAt: serverTimestamp(),
             });
           } else {
             await updateDoc(userRef, {
-              displayName: user.displayName || 'Clinical User',
-              walletAddress: userProfile.walletAddress,
+              displayName: (user.displayName || 'Clinical User').slice(0, 120),
+              walletAddress: userProfile.walletAddress.slice(0, 64),
               updatedAt: serverTimestamp(),
             });
           }
@@ -733,32 +1076,60 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     });
 
-    return () => unsubscribe();
-  }, [hydrateRecordsFromServer]);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [hydrateRecordsFromServer, addToast]);
 
-  const signInWithGoogle = async () => {
+  const signInWithGoogle = async (): Promise<boolean> => {
     setIsSigningIn(true);
     setAuthError(null);
     try {
-      const user = await firebaseSignInWithGoogle();
-      if (!user) {
-        const err = getLastAuthError();
-        if (err) {
-          setAuthError(formatFirebaseAuthError(err));
-          throw err;
-        }
+      const outcome = await firebaseSignInWithGoogle();
+      if (outcome.redirected) {
+        addToast({
+          type: 'info',
+          title: 'Redirecting to Google Sign-In',
+          message: 'Completing authentication in this window because popups were restricted.',
+        });
+        return false;
       }
+      if (outcome.error) {
+        setAuthError(outcome.error);
+        return false;
+      }
+      return Boolean(outcome.user);
     } finally {
       setIsSigningIn(false);
     }
   };
 
-  const connectGmailAccess = async (): Promise<string> => {
+  const signInWithGoogleRedirect = async (): Promise<void> => {
     setIsSigningIn(true);
     setAuthError(null);
     try {
-      const { accessToken } = await authorizeGmailWorkspace();
-      return accessToken;
+      await firebaseSignInWithGoogleRedirect();
+    } catch (err) {
+      setAuthError(formatFirebaseAuthError(err));
+      setIsSigningIn(false);
+    }
+  };
+
+  const connectGmailAccess = async (): Promise<string | null> => {
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      const result = await authorizeGmailWorkspace();
+      if (result.redirected) {
+        addToast({
+          type: 'info',
+          title: 'Redirecting for Gmail Authorization',
+          message: 'Approve Gmail clinical dispatch permissions to return to Hospi-Chain.',
+        });
+        return null;
+      }
+      return result.accessToken;
     } catch (err) {
       const details = formatFirebaseAuthError(err);
       setAuthError(details);
@@ -769,11 +1140,337 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const signOutFirebase = async () => {
-    await fbSignOut(auth);
-    setCachedAccessToken(null);
-    setFirebaseUser(null);
-    setAuthError(null);
-    setCurrentUser(DEFAULT_USERS[0]);
+    try {
+      await fbSignOut(auth);
+      setCachedAccessToken(null);
+      setFirebaseUser(null);
+      setAuthError(null);
+      setCurrentUser(DEFAULT_USERS[0]);
+      addToast({
+        type: 'info',
+        title: 'Signed Out',
+        message: 'Your Google session and Gmail access tokens have been cleared.',
+      });
+    } catch (err) {
+      setAuthError(formatFirebaseAuthError(err));
+    }
+  };
+
+  // Hospital Operations Handlers
+  const assignPatientToBed = async (params: {
+    bedId: string;
+    patientName: string;
+    patientIntakeId?: string;
+    pathogenPrecaution: string;
+  }) => {
+    const now = Date.now();
+    const targetBed = wardBeds.find((b) => b.id === params.bedId);
+    setWardBeds((prev) =>
+      prev.map((bed) =>
+        bed.id === params.bedId
+          ? {
+              ...bed,
+              status: 'Occupied',
+              patientName: params.patientName.trim(),
+              patientIntakeId: params.patientIntakeId,
+              pathogenPrecaution: params.pathogenPrecaution.trim(),
+              attendingDoctor: currentUser.name,
+              updatedAt: now,
+            }
+          : bed
+      )
+    );
+
+    if (firebaseUser && targetBed) {
+      try {
+        await addDoc(collection(db, 'wardBeds'), {
+          ownerId: firebaseUser.uid,
+          bedCode: targetBed.bedCode.slice(0, 32),
+          wing: targetBed.wing.slice(0, 80),
+          status: 'Occupied',
+          patientName: params.patientName.trim().slice(0, 120),
+          pathogenPrecaution: params.pathogenPrecaution.trim().slice(0, 120),
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        console.warn('Ward bed Firestore write skipped:', err);
+      }
+    }
+
+    addToast({
+      type: 'success',
+      title: 'Isolation Bed Assigned',
+      message: `${params.patientName} admitted to ${targetBed?.bedCode || 'isolation unit'}.`,
+    });
+  };
+
+  const updateBedStatus = async (bedId: string, status: BedStatus) => {
+    const now = Date.now();
+    const targetBed = wardBeds.find((b) => b.id === bedId);
+    setWardBeds((prev) =>
+      prev.map((bed) =>
+        bed.id === bedId
+          ? {
+              ...bed,
+              status,
+              patientName: status === 'Available' || status === 'Decontamination' ? undefined : bed.patientName,
+              patientIntakeId: status === 'Available' || status === 'Decontamination' ? undefined : bed.patientIntakeId,
+              pathogenPrecaution:
+                status === 'Available'
+                  ? undefined
+                  : status === 'Decontamination'
+                  ? 'UV-C & Peroxide Terminal Sanitization'
+                  : bed.pathogenPrecaution,
+              lastSanitizedAt: status === 'Available' ? now : bed.lastSanitizedAt,
+              updatedAt: now,
+            }
+          : bed
+      )
+    );
+
+    if (firebaseUser && targetBed) {
+      try {
+        await addDoc(collection(db, 'wardBeds'), {
+          ownerId: firebaseUser.uid,
+          bedCode: targetBed.bedCode.slice(0, 32),
+          wing: targetBed.wing.slice(0, 80),
+          status,
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        console.warn('Ward bed status Firestore log skipped:', err);
+      }
+    }
+
+    addToast({
+      type: 'info',
+      title: 'Ward Bed Updated',
+      message: `${targetBed?.bedCode || 'Bed'} status changed to ${status}.`,
+    });
+  };
+
+  const addIsolationBed = async (params: {
+    bedCode: string;
+    wing: WardWing;
+    airChangesPerHour: number;
+  }) => {
+    const now = Date.now();
+    const newBed: WardBed = {
+      id: `bed-${now}`,
+      bedCode: params.bedCode.trim().toUpperCase(),
+      wing: params.wing,
+      negativePressureOk: true,
+      airChangesPerHour: params.airChangesPerHour,
+      status: 'Available',
+      lastSanitizedAt: now,
+      updatedAt: now,
+    };
+    setWardBeds((prev) => [...prev, newBed]);
+
+    if (firebaseUser) {
+      try {
+        await addDoc(collection(db, 'wardBeds'), {
+          ownerId: firebaseUser.uid,
+          bedCode: newBed.bedCode.slice(0, 32),
+          wing: newBed.wing.slice(0, 80),
+          status: 'Available',
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        console.warn('New bed Firestore write skipped:', err);
+      }
+    }
+
+    addToast({
+      type: 'success',
+      title: 'Isolation Bed Provisioned',
+      message: `${newBed.bedCode} is active in ${newBed.wing}.`,
+    });
+  };
+
+  const createLabOrder = async (params: {
+    patientName: string;
+    patientIntakeId?: string;
+    panelName: string;
+    specimenType: string;
+    priority: LabOrderPriority;
+  }): Promise<LabOrder> => {
+    const now = Date.now();
+    const newOrder: LabOrder = {
+      id: `lab-${now}`,
+      accessionNumber: `ACC-2026-${Math.floor(4410 + Math.random() * 5000)}`,
+      patientName: params.patientName.trim(),
+      patientIntakeId: params.patientIntakeId,
+      orderingDoctor: currentUser.name,
+      panelName: params.panelName.trim(),
+      specimenType: params.specimenType.trim(),
+      priority: params.priority,
+      status: 'Ordered',
+      isPanicValue: false,
+      orderedAt: now,
+      updatedAt: now,
+    };
+    setLabOrders((prev) => [newOrder, ...prev]);
+
+    if (firebaseUser) {
+      try {
+        await addDoc(collection(db, 'labOrders'), {
+          ownerId: firebaseUser.uid,
+          accessionNumber: newOrder.accessionNumber.slice(0, 48),
+          patientName: newOrder.patientName.slice(0, 120),
+          panelName: newOrder.panelName.slice(0, 120),
+          specimenType: newOrder.specimenType.slice(0, 80),
+          priority: newOrder.priority,
+          status: 'Ordered',
+          isPanicValue: false,
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        console.warn('Lab order Firestore write skipped:', err);
+      }
+    }
+
+    addToast({
+      type: 'success',
+      title: 'Diagnostic Order Queued',
+      message: `${newOrder.accessionNumber} (${newOrder.panelName}) placed for ${newOrder.patientName}.`,
+    });
+    return newOrder;
+  };
+
+  const advanceLabOrderStatus = async (orderId: string, nextStatus: LabOrderStatus) => {
+    const now = Date.now();
+    setLabOrders((prev) =>
+      prev.map((order) =>
+        order.id === orderId ? { ...order, status: nextStatus, updatedAt: now } : order
+      )
+    );
+    addToast({
+      type: 'info',
+      title: 'Specimen Status Updated',
+      message: `Order advanced to ${nextStatus.replace('_', ' ')}.`,
+    });
+  };
+
+  const verifyLabOrderResult = async (
+    orderId: string,
+    resultSummary: string,
+    isPanicValue: boolean
+  ) => {
+    const now = Date.now();
+    setLabOrders((prev) =>
+      prev.map((order) =>
+        order.id === orderId
+          ? {
+              ...order,
+              status: 'Result_Verified',
+              resultSummary: resultSummary.trim(),
+              isPanicValue,
+              updatedAt: now,
+            }
+          : order
+      )
+    );
+    addToast({
+      type: isPanicValue ? 'warning' : 'success',
+      title: isPanicValue ? 'Critical Panic Lab Result Verified' : 'Lab Result Verified',
+      message: isPanicValue
+        ? 'Immediate clinician escalation and isolation review recommended.'
+        : 'Diagnostic findings have been released to the patient chart.',
+    });
+  };
+
+  const restockMedication = (stockId: string, addUnits: number) => {
+    if (addUnits <= 0) return;
+    setMedicationStock((prev) =>
+      prev.map((item) =>
+        item.id === stockId
+          ? { ...item, unitsAvailable: item.unitsAvailable + addUnits }
+          : item
+      )
+    );
+    addToast({
+      type: 'success',
+      title: 'Formulary Restocked',
+      message: `Added ${addUnits} units to pharmacy inventory.`,
+    });
+  };
+
+  const createHospitalReferral = async (params: {
+    patientName: string;
+    patientIntakeId?: string;
+    originWard: string;
+    destinationHospital: string;
+    receivingSpecialist: string;
+    receivingEmail: string;
+    acuity: ReferralAcuity;
+    ambulanceUnit: string;
+    etaMinutes: number;
+    pathogenSuspicion: string;
+    handoverSummary: string;
+  }): Promise<HospitalReferral> => {
+    const now = Date.now();
+    const newReferral: HospitalReferral = {
+      id: `ref-${now}`,
+      referralCode: `REF-ENG-${Math.floor(885 + Math.random() * 900)}`,
+      patientName: params.patientName.trim(),
+      patientIntakeId: params.patientIntakeId,
+      originWard: params.originWard.trim(),
+      destinationHospital: params.destinationHospital.trim(),
+      receivingSpecialist: params.receivingSpecialist.trim(),
+      receivingEmail: params.receivingEmail.trim(),
+      acuity: params.acuity,
+      ambulanceUnit: params.ambulanceUnit.trim(),
+      etaMinutes: Number(params.etaMinutes) || 25,
+      pathogenSuspicion: params.pathogenSuspicion.trim(),
+      handoverSummary: params.handoverSummary.trim(),
+      status: 'Requested',
+      createdAt: now,
+      updatedAt: now,
+    };
+    setHospitalReferrals((prev) => [newReferral, ...prev]);
+
+    if (firebaseUser) {
+      try {
+        await addDoc(collection(db, 'hospitalReferrals'), {
+          ownerId: firebaseUser.uid,
+          referralCode: newReferral.referralCode.slice(0, 48),
+          patientName: newReferral.patientName.slice(0, 120),
+          destinationHospital: newReferral.destinationHospital.slice(0, 160),
+          acuity: newReferral.acuity,
+          ambulanceUnit: newReferral.ambulanceUnit.slice(0, 64),
+          handoverSummary: newReferral.handoverSummary.slice(0, 2000),
+          status: 'Requested',
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        console.warn('Hospital referral Firestore write skipped:', err);
+      }
+    }
+
+    addToast({
+      type: 'success',
+      title: 'Inter-Hospital Referral Created',
+      message: `${newReferral.referralCode} dispatched for ${newReferral.destinationHospital}.`,
+    });
+    return newReferral;
+  };
+
+  const advanceReferralStatus = async (
+    referralId: string,
+    nextStatus: ReferralStatus
+  ) => {
+    const now = Date.now();
+    setHospitalReferrals((prev) =>
+      prev.map((ref) =>
+        ref.id === referralId ? { ...ref, status: nextStatus, updatedAt: now } : ref
+      )
+    );
+    addToast({
+      type: 'info',
+      title: 'Transfer Milestone Updated',
+      message: `Ambulance transfer status updated to ${nextStatus.replace('_', ' ')}.`,
+    });
   };
 
   // Track initial clinical notes for integrity verification
@@ -1194,11 +1891,25 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const dispensePrescription = (prescriptionId: string) => {
+    const targetRx = prescriptions.find((rx) => rx.id === prescriptionId);
     setPrescriptions((prev) =>
       prev.map((rx) =>
         rx.id === prescriptionId ? { ...rx, dispensed: true, dispensedAt: Date.now() } : rx
       )
     );
+
+    if (targetRx) {
+      const rxLower = targetRx.medicationName.toLowerCase();
+      setMedicationStock((prev) =>
+        prev.map((item) => {
+          const stockWord = item.medicationName.toLowerCase().split(' ')[0];
+          if (rxLower.includes(stockWord) && item.unitsAvailable > 0) {
+            return { ...item, unitsAvailable: item.unitsAvailable - 1 };
+          }
+          return item;
+        })
+      );
+    }
 
     if (firebaseUser) {
       firebaseUser
@@ -1296,7 +2007,9 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         switchUser,
         switchRole,
         firebaseUser,
+        isAuthReady,
         signInWithGoogle,
+        signInWithGoogleRedirect,
         connectGmailAccess,
         signOutFirebase,
         isSigningIn,
@@ -1309,6 +2022,19 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         prescriptions,
         jurisdictions,
         activeSession,
+        wardBeds,
+        labOrders,
+        medicationStock,
+        hospitalReferrals,
+        assignPatientToBed,
+        updateBedStatus,
+        addIsolationBed,
+        createLabOrder,
+        advanceLabOrderStatus,
+        verifyLabOrderResult,
+        restockMedication,
+        createHospitalReferral,
+        advanceReferralStatus,
         submitSymptomIntake,
         acceptTriageCase,
         startVideoCall,

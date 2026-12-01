@@ -10,11 +10,16 @@ import {
 import { PatientPortal } from './components/PatientPortal';
 import { DoctorPortal } from './components/DoctorPortal';
 import { EpidemiologyDashboard } from './components/EpidemiologyDashboard';
+import { WardBedManager } from './components/WardBedManager';
+import { DiagnosticLabQueue } from './components/DiagnosticLabQueue';
+import { PharmacyDispensingDesk } from './components/PharmacyDispensingDesk';
+import { HospitalReferralBoard } from './components/HospitalReferralBoard';
 import { LedgerExplorer } from './components/LedgerExplorer';
 import { GeminiChatbot } from './components/GeminiChatbot';
 import { LiveVoiceConversation } from './components/LiveVoiceConversation';
 import { WebRtcConsultationModal } from './components/WebRtcConsultationModal';
 import { ToastContainer } from './components/Toast';
+import { DispatchDraft } from './types/hospital';
 import { AlertTriangle, X, ExternalLink, Copy, Check, RefreshCw } from 'lucide-react';
 
 interface ErrorBoundaryState {
@@ -72,6 +77,7 @@ const AppContent: React.FC = () => {
     authError,
     clearAuthError,
     signInWithGoogle,
+    signInWithGoogleRedirect,
     isSigningIn,
   } = useHospital();
 
@@ -79,8 +85,24 @@ const AppContent: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isCallModalOpen, setIsCallModalOpen] = useState(false);
   const [isDispatchOpen, setIsDispatchOpen] = useState(false);
+  const [dispatchDraft, setDispatchDraft] = useState<DispatchDraft | null>(null);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
+
+  const openDispatchModal = () => {
+    setDispatchDraft(null);
+    setIsDispatchOpen(true);
+  };
+
+  const openDispatchWithDraft = (draft: DispatchDraft) => {
+    setDispatchDraft(draft);
+    setIsDispatchOpen(true);
+  };
+
+  const closeDispatchModal = () => {
+    setIsDispatchOpen(false);
+    setDispatchDraft(null);
+  };
 
   // Listen for Google Maps Platform demo key quota events
   useEffect(() => {
@@ -108,7 +130,7 @@ const AppContent: React.FC = () => {
         setActiveTab={setActiveTab}
         mobileOpen={mobileMenuOpen}
         setMobileOpen={setMobileMenuOpen}
-        onOpenDispatch={() => setIsDispatchOpen(true)}
+        onOpenDispatch={openDispatchModal}
       />
 
       {/* Right Workspace Column */}
@@ -148,7 +170,7 @@ const AppContent: React.FC = () => {
         <ClinicalHeader
           activeTab={activeTab}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
-          onOpenDispatch={() => setIsDispatchOpen(true)}
+          onOpenDispatch={openDispatchModal}
         />
 
         {/* Actionable Google Sign-In Diagnostic Banner */}
@@ -203,8 +225,18 @@ const AppContent: React.FC = () => {
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-red-700 hover:bg-red-800 text-white text-[11px] font-medium cursor-pointer disabled:opacity-60"
                     >
                       <RefreshCw className={`h-3 w-3 ${isSigningIn ? 'animate-spin' : ''}`} />
-                      <span>Retry Sign-In</span>
+                      <span>Retry Popup Sign-In</span>
                     </button>
+                    {authError.canRetryWithRedirect && (
+                      <button
+                        type="button"
+                        disabled={isSigningIn}
+                        onClick={() => signInWithGoogleRedirect().catch(() => {})}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 hover:bg-red-50 dark:hover:bg-red-950 text-red-900 dark:text-red-200 text-[11px] font-medium cursor-pointer disabled:opacity-60"
+                      >
+                        <span>Use Full-Page Redirect Sign-In</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -223,8 +255,18 @@ const AppContent: React.FC = () => {
         {/* Primary Clinical Content */}
         <main className="flex-1 w-full max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {activeTab === 'patient' && <PatientPortal onLaunchCall={handleLaunchCall} />}
-          {activeTab === 'doctor' && <DoctorPortal onLaunchCall={handleLaunchCall} />}
+          {activeTab === 'doctor' && (
+            <DoctorPortal onLaunchCall={handleLaunchCall} onNavigateTab={setActiveTab} />
+          )}
           {activeTab === 'epidemiology' && <EpidemiologyDashboard />}
+          {activeTab === 'wards' && <WardBedManager />}
+          {activeTab === 'labs' && (
+            <DiagnosticLabQueue onOpenDispatchWithDraft={openDispatchWithDraft} />
+          )}
+          {activeTab === 'pharmacy' && <PharmacyDispensingDesk />}
+          {activeTab === 'referrals' && (
+            <HospitalReferralBoard onOpenDispatchWithDraft={openDispatchWithDraft} />
+          )}
           {activeTab === 'chatbot' && <GeminiChatbot />}
           {activeTab === 'voice' && <LiveVoiceConversation />}
           {activeTab === 'ledger' && <LedgerExplorer />}
@@ -245,7 +287,8 @@ const AppContent: React.FC = () => {
       {/* Clinical Dispatch (Gmail) Modal */}
       <GmailAssistantModal
         isOpen={isDispatchOpen}
-        onClose={() => setIsDispatchOpen(false)}
+        onClose={closeDispatchModal}
+        initialDraft={dispatchDraft}
       />
 
       {/* Clinical Confirmation Notifications */}

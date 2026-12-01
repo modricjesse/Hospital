@@ -281,6 +281,24 @@ export const LiveVoiceConversation: React.FC = () => {
       });
       micStreamRef.current = stream;
 
+      // Check backend transport capability so serverless deployments (e.g. Vercel)
+      // enter Guided Voice Mode immediately without waiting for a WebSocket timeout.
+      let supportsLiveWs = true;
+      try {
+        const healthRes = await fetch('/api/health');
+        const healthParsed = await safeParseJson<{ runtime?: string }>(healthRes);
+        if (healthParsed.ok && healthParsed.data?.runtime === 'vercel-serverless') {
+          supportsLiveWs = false;
+        }
+      } catch {
+        // Proceed with WebSocket attempt and fall back automatically if unavailable
+      }
+
+      if (!supportsLiveWs) {
+        activateTurnFallbackMode();
+        return;
+      }
+
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${protocol}//${window.location.host}/ws/voice-consult`);
       wsRef.current = ws;

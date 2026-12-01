@@ -8,13 +8,16 @@ import {
   Activity,
   Stethoscope,
   Globe,
+  BedDouble,
+  FlaskConical,
+  Pill,
+  Ambulance,
   MessageSquareText,
   AudioLines,
   FileCheck2,
   Mail,
   Sun,
   Moon,
-  LogIn,
   LogOut,
   Menu,
   X,
@@ -27,6 +30,10 @@ export type WorkspaceTab =
   | 'patient'
   | 'doctor'
   | 'epidemiology'
+  | 'wards'
+  | 'labs'
+  | 'pharmacy'
+  | 'referrals'
   | 'chatbot'
   | 'voice'
   | 'ledger';
@@ -44,11 +51,20 @@ const NAV_GROUPS: {
   items: { id: WorkspaceTab; label: string; icon: React.ComponentType<{ className?: string }> }[];
 }[] = [
   {
-    label: 'Clinical Operations',
+    label: 'Clinical Care',
     items: [
       { id: 'patient', label: 'Patient Care', icon: Activity },
       { id: 'doctor', label: 'Physician Triage', icon: Stethoscope },
       { id: 'epidemiology', label: 'Outbreak Surveillance', icon: Globe },
+    ],
+  },
+  {
+    label: 'Hospital Operations',
+    items: [
+      { id: 'wards', label: 'Isolation Wards', icon: BedDouble },
+      { id: 'labs', label: 'Diagnostic Labs', icon: FlaskConical },
+      { id: 'pharmacy', label: 'E-Pharmacy Desk', icon: Pill },
+      { id: 'referrals', label: 'Referrals & EMS', icon: Ambulance },
     ],
   },
   {
@@ -76,6 +92,22 @@ const WORKSPACE_LABELS: Record<WorkspaceTab, { title: string; subtitle: string }
   epidemiology: {
     title: 'Outbreak Surveillance',
     subtitle: 'Regional outbreak map, hospital routing, and pathogen prevalence analytics',
+  },
+  wards: {
+    title: 'Isolation Wards & Bed Capacity',
+    subtitle: 'Negative-pressure ICU allocation, patient bed assignment, and turnover status',
+  },
+  labs: {
+    title: 'Diagnostic Laboratory Queue',
+    subtitle: 'PCR and virology order tracking, specimen verification, and panic alerts',
+  },
+  pharmacy: {
+    title: 'E-Pharmacy & Dispensing Desk',
+    subtitle: 'Verified prescription dispensing, clinical safety checks, and formulary stock',
+  },
+  referrals: {
+    title: 'Inter-Hospital Referrals & EMS',
+    subtitle: 'Tertiary center transfers, ambulance dispatch, and structured handover dispatches',
   },
   chatbot: {
     title: 'Clinical Desk',
@@ -107,10 +139,24 @@ export const ClinicalSidebar: React.FC<SidebarProps> = ({
     isSigningIn,
     addToast,
     intakes,
+    labOrders,
+    prescriptions,
+    hospitalReferrals,
   } = useHospital();
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
 
   const pendingCount = intakes.filter((i) => i.status === 'Pending_Triage').length;
+  const activeLabsCount = labOrders.filter((o) => o.status !== 'Result_Verified').length;
+  const pendingRxCount = prescriptions.filter((p) => !p.dispensed).length;
+  const activeReferralsCount = hospitalReferrals.filter((r) => r.status !== 'Admitted').length;
+
+  const getTabCounter = (id: WorkspaceTab): number => {
+    if (id === 'doctor') return pendingCount;
+    if (id === 'labs') return activeLabsCount;
+    if (id === 'pharmacy') return pendingRxCount;
+    if (id === 'referrals') return activeReferralsCount;
+    return 0;
+  };
 
   const handleSelectRole = (role: UserRole) => {
     switchRole(role);
@@ -124,12 +170,14 @@ export const ClinicalSidebar: React.FC<SidebarProps> = ({
   const handleGoogleSignIn = async () => {
     if (isSigningIn) return;
     try {
-      await signInWithGoogle();
-      addToast({
-        type: 'success',
-        title: 'Signed In with Google',
-        message: 'Your clinical account is connected and records are synchronized.',
-      });
+      const signedIn = await signInWithGoogle();
+      if (signedIn) {
+        addToast({
+          type: 'success',
+          title: 'Signed In with Google',
+          message: 'Your clinical account is connected and records are synchronized.',
+        });
+      }
     } catch {
       // Detailed actionable error banner is surfaced by AppContent via authError
     }
@@ -182,11 +230,15 @@ export const ClinicalSidebar: React.FC<SidebarProps> = ({
                     />
                     <span className="truncate">{item.label}</span>
                   </span>
-                  {item.id === 'doctor' && pendingCount > 0 && (
-                    <span className="px-1.5 py-0.5 text-[11px] font-mono font-medium rounded-md bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 tabular-nums">
-                      {pendingCount}
-                    </span>
-                  )}
+                  {(() => {
+                    const count = getTabCounter(item.id);
+                    if (count <= 0) return null;
+                    return (
+                      <span className="text-[11px] font-mono font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                        {count}
+                      </span>
+                    );
+                  })()}
                 </button>
               );
             })}

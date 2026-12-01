@@ -5,19 +5,23 @@ import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from './ui/card';
 import { AudioTranscriber } from './AudioTranscriber';
+import type { WorkspaceTab } from './Navbar';
 import {
   Video,
   Search,
-  CheckCircle2,
   Thermometer,
   Clock,
   FileCheck2,
   ShieldAlert,
   Loader2,
+  FlaskConical,
+  BedDouble,
+  Ambulance,
 } from 'lucide-react';
 
 interface DoctorPortalProps {
   onLaunchCall: (consultId: string) => void;
+  onNavigateTab?: (tab: WorkspaceTab) => void;
 }
 
 const CLINICAL_PRESETS = [
@@ -63,7 +67,10 @@ const CLINICAL_PRESETS = [
   },
 ];
 
-export const DoctorPortal: React.FC<DoctorPortalProps> = ({ onLaunchCall }) => {
+export const DoctorPortal: React.FC<DoctorPortalProps> = ({
+  onLaunchCall,
+  onNavigateTab,
+}) => {
   const { intakes, acceptTriageCase, commitDiagnosisOnChain, isMining } = useHospital();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -296,6 +303,34 @@ export const DoctorPortal: React.FC<DoctorPortalProps> = ({ onLaunchCall }) => {
                 <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed bg-slate-50 dark:bg-slate-950 p-3.5 rounded-lg border border-slate-200/70 dark:border-slate-800">
                   {selectedIntake.clinicalNotes}
                 </p>
+                {onNavigateTab && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab('labs')}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                    >
+                      <FlaskConical className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+                      <span>Order Lab Panel</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab('wards')}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                    >
+                      <BedDouble className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+                      <span>Assign Isolation Bed</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab('referrals')}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                    >
+                      <Ambulance className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+                      <span>Initiate Tertiary Referral</span>
+                    </button>
+                  </div>
+                )}
               </CardContent>
             </Card>
           )}

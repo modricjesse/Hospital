@@ -3,26 +3,48 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   reauthenticateWithPopup,
+  setPersistence,
+  browserLocalPersistence,
   User,
 } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
+// Allow optional custom authDomain override via VITE_FIREBASE_AUTH_DOMAIN for first-party /__/auth proxy
+const resolvedAuthDomain =
+  (typeof import.meta !== 'undefined' &&
+    (import.meta as any).env?.VITE_FIREBASE_AUTH_DOMAIN) ||
+  firebaseConfig.authDomain;
+
+const resolvedConfig = {
+  ...firebaseConfig,
+  authDomain: resolvedAuthDomain,
+};
+
 // Initialize Firebase, Firestore, and Auth from provisioned project config
-const app = initializeApp(firebaseConfig);
+const app = initializeApp(resolvedConfig);
 export const db = getFirestore(app, (firebaseConfig as any).firestoreDatabaseId);
 export const auth = getAuth(app);
 
-// Initialize the Google Auth Provider (clean default configuration)
-export const googleProvider = new GoogleAuthProvider();
+// Ensure persistent local browser session so popup and redirect handoffs survive page reloads
+setPersistence(auth, browserLocalPersistence).catch((err) => {
+  console.warn('Unable to set browserLocalPersistence:', err);
+});
 
-// Dedicated Gmail Clinical Dispatch provider (used only when explicitly authorizing Gmail)
+// Clean Google Auth Provider with explicit account selection to prevent stale-session loops
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Dedicated Gmail Clinical Dispatch provider (incremental OAuth, used only when opening Gmail Dispatch)
 export const gmailGoogleProvider = new GoogleAuthProvider();
 gmailGoogleProvider.addScope('https://mail.google.com/');
 gmailGoogleProvider.addScope('https://www.googleapis.com/auth/gmail.send');
 gmailGoogleProvider.addScope('https://www.googleapis.com/auth/gmail.readonly');
 gmailGoogleProvider.addScope('https://www.googleapis.com/auth/gmail.modify');
+gmailGoogleProvider.setCustomParameters({ prompt: 'consent select_account' });
 
 // In-memory access token cache (never persisted to localStorage/sessionStorage)
 let cachedAccessToken: string | null = null;
@@ -40,6 +62,14 @@ export function getLastAuthError(): unknown {
   return lastAuthError;
 }
 
+export function getFirebaseProjectInfo() {
+  return {
+    projectId: firebaseConfig.projectId,
+    authDomain: resolvedAuthDomain,
+    currentHost: typeof window !== 'undefined' ? window.location.hostname : '',
+  };
+}
+
 export interface AuthErrorDetails {
   code: string;
   title: string;
@@ -47,6 +77,7 @@ export interface AuthErrorDetails {
   actionUrl?: string;
   actionLabel?: string;
   domainToAdd?: string;
+  canRetryWithRedirect?: boolean;
 }
 
 export function formatFirebaseAuthError(error: unknown): AuthErrorDetails {
@@ -60,40 +91,57 @@ export function formatFirebaseAuthError(error: unknown): AuthErrorDetails {
     case 'auth/unauthorized-domain':
       return {
         code,
-        title: 'App Domain Not Authorized in Firebase',
-        message: `The current domain (${currentHost}) is not listed under Authorized Domains in Firebase Authentication. Add this domain in Firebase Console, then retry Google Sign-In.`,
+        title: 'Deployment Domain Not Authorized in Firebase',
+        message: `Your hosted domain (${currentHost}) must be listed under Authorized Domains in Firebase Console before Google Sign-In can complete. Copy the domain below, add it in Firebase Authentication Settings, then retry.`,
         domainToAdd: currentHost,
         actionUrl: `https://console.firebase.google.com/project/${projectId}/authentication/settings`,
-        actionLabel: 'Open Firebase Auth Settings',
+        actionLabel: 'Open Firebase Authorized Domains',
+        canRetryWithRedirect: false,
       };
     case 'auth/popup-blocked':
       return {
         code,
         title: 'Sign-In Popup Was Blocked',
         message:
-          'Your browser blocked the Google Sign-In popup window. Allow popups for this site in your browser address bar, then click Sign in with Google again.',
+          'Your browser blocked the Google Sign-In popup. Allow popups or use Full-Page Redirect Sign-In below.',
+        canRetryWithRedirect: true,
       };
     case 'auth/popup-closed-by-user':
       return {
         code,
-        title: 'Sign-In Window Closed',
+        title: 'Sign-In Popup Closed Before Finishing',
         message:
-          'The Google Sign-In window was closed before completing authentication. Click Sign in with Google to try again.',
+          'The Google Sign-In popup closed before returning a session. On some mobile browsers or hosted domains, cross-window privacy rules close popups—use Full-Page Redirect Sign-In below or confirm this domain is in Firebase Authorized Domains.',
+        domainToAdd: currentHost && currentHost !== 'localhost' ? currentHost : undefined,
+        actionUrl: `https://console.firebase.google.com/project/${projectId}/authentication/settings`,
+        actionLabel: 'Verify Authorized Domains',
+        canRetryWithRedirect: true,
       };
     case 'auth/cancelled-popup-request':
       return {
         code,
         title: 'Sign-In Already in Progress',
-        message: 'A previous Google Sign-In window was replaced. Please finish signing in within the active popup.',
+        message:
+          'A previous Google Sign-In window was superseded. Complete sign-in in the active window or retry with Full-Page Redirect.',
+        canRetryWithRedirect: true,
       };
     case 'auth/operation-not-allowed':
       return {
         code,
         title: 'Google Sign-In Provider Disabled',
         message:
-          'Google Sign-In is currently disabled in Firebase Authentication. Enable the Google provider under Sign-in method in Firebase Console.',
+          'Google Sign-In is disabled in Firebase Authentication. Enable the Google provider under Sign-in method in Firebase Console.',
         actionUrl: `https://console.firebase.google.com/project/${projectId}/authentication/providers`,
         actionLabel: 'Enable Google Provider',
+      };
+    case 'auth/internal-error':
+    case 'auth/web-storage-unsupported':
+      return {
+        code,
+        title: 'Browser Storage or Popup Handoff Interrupted',
+        message:
+          'Browser privacy settings interrupted the popup handoff. Try Full-Page Redirect Sign-In below or verify third-party storage is not blocked.',
+        canRetryWithRedirect: true,
       };
     case 'auth/network-request-failed':
       return {
@@ -101,59 +149,142 @@ export function formatFirebaseAuthError(error: unknown): AuthErrorDetails {
         title: 'Network Connection Issue',
         message:
           'Could not reach Google Authentication servers. Check your internet connection or browser privacy blockers and try again.',
+        canRetryWithRedirect: true,
       };
     default:
       return {
         code,
         title: 'Google Sign-In Error',
         message: `${rawMessage} (${code})`,
+        domainToAdd: currentHost && currentHost !== 'localhost' ? currentHost : undefined,
         actionUrl: `https://console.firebase.google.com/project/${projectId}/authentication/settings`,
         actionLabel: 'Check Firebase Auth Settings',
+        canRetryWithRedirect: true,
       };
   }
 }
 
-/**
- * Initiates the Google Sign-In flow via a popup window.
- */
-export const signInWithGoogle = async (): Promise<User | null> => {
-  lastAuthError = null;
-  try {
-    const result = await signInWithPopup(auth, googleProvider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    const token = credential?.accessToken;
-    if (token) {
-      cachedAccessToken = token;
-    }
+export interface GoogleSignInOutcome {
+  user: User | null;
+  redirected: boolean;
+  error: AuthErrorDetails | null;
+}
 
-    const user = result.user;
-    console.log('Successfully logged in:', user.displayName);
-    return user;
+const REDIRECT_FALLBACK_CODES = new Set([
+  'auth/popup-blocked',
+  'auth/operation-not-supported-in-this-environment',
+  'auth/web-storage-unsupported',
+]);
+
+/**
+ * Completes any pending signInWithRedirect result when the app boots.
+ * Prevents redirect loops and recovers Gmail OAuth access tokens if present.
+ */
+export async function completeRedirectSignIn(): Promise<{
+  user: User | null;
+  error: AuthErrorDetails | null;
+}> {
+  try {
+    const result = await getRedirectResult(auth);
+    if (!result) {
+      return { user: null, error: null };
+    }
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedAccessToken = credential.accessToken;
+    }
+    return { user: result.user, error: null };
   } catch (error: any) {
     lastAuthError = error;
-    console.error('Authentication failed:', error?.code, error?.message);
-    return null;
+    return { user: null, error: formatFirebaseAuthError(error) };
   }
-};
+}
 
-export async function authorizeGmailWorkspace(): Promise<{
-  user: User;
-  accessToken: string;
-}> {
-  const result = auth.currentUser
-    ? await reauthenticateWithPopup(auth.currentUser, gmailGoogleProvider)
-    : await signInWithPopup(auth, gmailGoogleProvider);
+/**
+ * Initiates Google Sign-In via popup with automatic fallback to full-page redirect
+ * when browsers block popups or restrict cross-window openers (common on Vercel / Safari).
+ */
+export async function signInWithGoogle(): Promise<GoogleSignInOutcome> {
+  lastAuthError = null;
+  try {
+    await setPersistence(auth, browserLocalPersistence).catch(() => {});
+    const result = await signInWithPopup(auth, googleProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedAccessToken = credential.accessToken;
+    }
+    return { user: result.user, redirected: false, error: null };
+  } catch (error: any) {
+    const code = error?.code || '';
 
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (!credential?.accessToken) {
-    throw {
-      code: 'auth/missing-gmail-token',
-      message: 'Google did not return a Gmail access token. Please grant Gmail permission in the consent popup.',
+    // Automatically fall back to full-page redirect when popup cannot be opened
+    if (REDIRECT_FALLBACK_CODES.has(code)) {
+      try {
+        await signInWithRedirect(auth, googleProvider);
+        return { user: null, redirected: true, error: null };
+      } catch (redirectErr: any) {
+        lastAuthError = redirectErr;
+        return {
+          user: null,
+          redirected: false,
+          error: formatFirebaseAuthError(redirectErr),
+        };
+      }
+    }
+
+    lastAuthError = error;
+    console.error('Authentication failed:', error?.code, error?.message);
+    return {
+      user: null,
+      redirected: false,
+      error: formatFirebaseAuthError(error),
     };
   }
+}
 
-  cachedAccessToken = credential.accessToken;
-  return { user: result.user, accessToken: cachedAccessToken };
+/**
+ * Explicit full-page redirect sign-in helper for environments where popup windows
+ * are closed by browser privacy policies.
+ */
+export async function signInWithGoogleRedirect(): Promise<void> {
+  lastAuthError = null;
+  await setPersistence(auth, browserLocalPersistence).catch(() => {});
+  await signInWithRedirect(auth, googleProvider);
+}
+
+/**
+ * Incremental Gmail authorization for Clinical Dispatch.
+ * Falls back cleanly to redirect if popup is blocked.
+ */
+export async function authorizeGmailWorkspace(): Promise<{
+  user: User | null;
+  accessToken: string | null;
+  redirected?: boolean;
+}> {
+  await setPersistence(auth, browserLocalPersistence).catch(() => {});
+  try {
+    const result = auth.currentUser
+      ? await reauthenticateWithPopup(auth.currentUser, gmailGoogleProvider)
+      : await signInWithPopup(auth, gmailGoogleProvider);
+
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw {
+        code: 'auth/missing-gmail-token',
+        message:
+          'Google did not return a Gmail access token. Please approve Gmail access in the consent dialog.',
+      };
+    }
+
+    cachedAccessToken = credential.accessToken;
+    return { user: result.user, accessToken: cachedAccessToken, redirected: false };
+  } catch (error: any) {
+    if (REDIRECT_FALLBACK_CODES.has(error?.code || '')) {
+      await signInWithRedirect(auth, gmailGoogleProvider);
+      return { user: null, accessToken: null, redirected: true };
+    }
+    throw error;
+  }
 }
 
 export enum OperationType {

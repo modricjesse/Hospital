@@ -139,3 +139,85 @@ export interface JurisdictionStat {
   alertLevel: 'Normal' | 'Elevated' | 'Critical';
   focalPathogen: string;
 }
+
+export type WardWing =
+  | 'Negative-Pressure ICU'
+  | 'High-Containment Isolation'
+  | 'Step-Down Respiratory';
+
+export type BedStatus = 'Available' | 'Occupied' | 'Decontamination' | 'Reserved';
+
+export interface WardBed {
+  id: string;
+  bedCode: string;
+  wing: WardWing;
+  negativePressureOk: boolean;
+  airChangesPerHour: number;
+  status: BedStatus;
+  patientName?: string;
+  patientIntakeId?: string;
+  pathogenPrecaution?: string;
+  attendingDoctor?: string;
+  lastSanitizedAt: number;
+  updatedAt: number;
+}
+
+export type LabOrderPriority = 'Routine' | 'Urgent' | 'STAT';
+export type LabOrderStatus = 'Ordered' | 'Collected' | 'In_Analysis' | 'Result_Verified';
+
+export interface LabOrder {
+  id: string;
+  accessionNumber: string;
+  patientName: string;
+  patientIntakeId?: string;
+  orderingDoctor: string;
+  panelName: string;
+  specimenType: string;
+  priority: LabOrderPriority;
+  status: LabOrderStatus;
+  resultSummary?: string;
+  isPanicValue: boolean;
+  orderedAt: number;
+  updatedAt: number;
+}
+
+export interface MedicationStock {
+  id: string;
+  medicationName: string;
+  category: 'Antiviral' | 'Antibiotic' | 'Supportive Care' | 'Prophylaxis';
+  lotNumber: string;
+  expiryDate: string;
+  unitsAvailable: number;
+  reorderThreshold: number;
+  dosageUnit: string;
+  stewardshipNote: string;
+}
+
+export type ReferralAcuity = 'Standard' | 'Urgent' | 'Critical_ICU';
+export type ReferralStatus = 'Requested' | 'Accepted' | 'En_Route' | 'Admitted';
+
+export interface HospitalReferral {
+  id: string;
+  referralCode: string;
+  patientName: string;
+  patientIntakeId?: string;
+  originWard: string;
+  destinationHospital: string;
+  receivingSpecialist: string;
+  receivingEmail: string;
+  acuity: ReferralAcuity;
+  ambulanceUnit: string;
+  etaMinutes: number;
+  pathogenSuspicion: string;
+  handoverSummary: string;
+  status: ReferralStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DispatchDraft {
+  recipient?: string;
+  subject?: string;
+  body?: string;
+}
+
