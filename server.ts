@@ -23,15 +23,35 @@ const port = process.env.PORT || 3000;
 
 app.use(express.json({ limit: '50mb' }));
 
-// Shared server-side GenAI client with required User-Agent
+// Shared server-side GenAI client with v1beta API version (required for Live API,
+// audio transcription, and TTS models) and required User-Agent
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
   httpOptions: {
     headers: {
       'User-Agent': 'aistudio-build',
     },
   },
 });
+
+function formatClinicalApiError(error: any, fallback: string): string {
+  const raw = typeof error?.message === 'string' ? error.message.trim() : '';
+  if (!raw) return fallback;
+  // Unwrap nested JSON error messages returned by upstream APIs
+  if (raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw);
+      const nestedMsg = parsed?.error?.message || parsed?.message;
+      if (typeof nestedMsg === 'string' && nestedMsg.trim()) {
+        return nestedMsg.trim();
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return raw;
+}
 
 const CLINICAL_SYSTEM_PROMPTS: Record<string, string> = {
   clinical:
@@ -154,7 +174,10 @@ async function handleClinicalDesk(req: express.Request, res: express.Response) {
     console.error('Clinical Desk API Error:', error);
     const status = error?.status === 429 ? 429 : error?.status === 403 ? 403 : 500;
     res.status(status).json({
-      error: error?.message || 'Unable to complete clinical consultation request.',
+      error: formatClinicalApiError(
+        error,
+        'Unable to complete clinical consultation request.'
+      ),
     });
   }
 }
@@ -165,35 +188,135 @@ app.post('/api/chat', handleClinicalDesk);
 // Audio Transcription endpoint (gemini-3.5-transcribe)
 async function handleTranscribe(req: express.Request, res: express.Response) {
   try {
-    const { audioBase64, mimeType = 'audio/webm' } = req.body;
+    const { audioBase64, mimeType = 'audio/webm' } = req.body || {};
     if (!audioBase64) {
       return res.status(400).json({ error: 'Audio payload is required.' });
     }
 
     const response = await ai.models.generateContent({
       model: 'gemini-3.5-transcribe',
-      contents: [
-        {
-          inlineData: {
-            data: audioBase64,
-            mimeType,
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              data: audioBase64,
+              mimeType,
+            },
           },
-        },
-        {
-          text: 'Transcribe this spoken clinical audio accurately. Output strictly the transcribed speech text with no commentary or preamble.',
-        },
-      ],
+          {
+            text: 'Transcribe this spoken clinical audio accurately. Output strictly the transcribed speech text with no commentary or preamble.',
+          },
+        ],
+      },
     });
 
-    res.json({ transcription: response.text || '' });
+    res.json({ transcription: (response.text || '').trim() });
   } catch (error: any) {
     console.error('Transcription API Error:', error);
-    res.status(500).json({ error: error?.message || 'Unable to transcribe audio.' });
+    const status = error?.status === 429 ? 429 : error?.status === 403 ? 403 : 500;
+    res.status(status).json({
+      error: formatClinicalApiError(error, 'Unable to transcribe audio.'),
+    });
   }
 }
 
 app.post('/api/clinical/transcribe', handleTranscribe);
 app.post('/api/transcribe', handleTranscribe);
+
+// Turn-based Voice Consult HTTP fallback (used automatically if WebSocket upgrades are blocked)
+app.post('/api/clinical/voice-turn', async (req: express.Request, res: express.Response) => {
+  try {
+    const { audioBase64, mimeType = 'audio/webm', textInput = '', history = [] } = req.body || {};
+    let patientTranscript = String(textInput || '').trim();
+
+    if (!patientTranscript && audioBase64) {
+      const transcribeResp = await ai.models.generateContent({
+        model: 'gemini-3.5-transcribe',
+        contents: {
+          parts: [
+            { inlineData: { data: audioBase64, mimeType } },
+            {
+              text: 'Transcribe this spoken patient audio accurately. Output only the spoken words with no extra commentary.',
+            },
+          ],
+        },
+      });
+      patientTranscript = (transcribeResp.text || '').trim();
+    }
+
+    if (!patientTranscript) {
+      return res.status(400).json({ error: 'No speech or text message was detected.' });
+    }
+
+    const priorTurns = Array.isArray(history)
+      ? history.slice(-8).map((entry: { speaker: string; text: string }) => ({
+          role: entry.speaker === 'patient' ? 'user' : 'model',
+          parts: [{ text: String(entry.text || '') }],
+        }))
+      : [];
+
+    const replyResp = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: [...priorTurns, { role: 'user', parts: [{ text: patientTranscript }] }],
+      config: {
+        systemInstruction:
+          'You are a calm, reassuring clinical triage specialist at Hospi-Chain Medical Center conducting a voice consultation. Reply in 2 to 4 clear, spoken sentences (no markdown bullets or asterisks). Ask focused follow-up questions about fever onset, exposure history, and red-flag symptoms, and provide clear isolation or emergency care guidance.',
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+
+    const clinicianText = (replyResp.text || '').trim();
+    let audioWavBase64: string | null = null;
+
+    if (clinicianText) {
+      try {
+        const ttsResp = await ai.models.generateContent({
+          model: 'gemini-3.8-flash-lite-tts',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: clinicianText,
+                  speechMetadata: {
+                    style: 'Calm, empathetic, clear clinical triage nurse',
+                  },
+                },
+              ],
+            },
+          ],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: 'Kore' },
+              },
+            },
+          },
+        });
+        audioWavBase64 =
+          ttsResp.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data || null;
+      } catch (ttsErr) {
+        console.warn('Voice Consult TTS fallback skipped:', ttsErr);
+      }
+    }
+
+    res.json({
+      patientTranscript,
+      clinicianText,
+      audioWavBase64,
+    });
+  } catch (error: any) {
+    console.error('Voice Turn API Error:', error);
+    const status = error?.status === 429 ? 429 : error?.status === 403 ? 403 : 500;
+    res.status(status).json({
+      error: formatClinicalApiError(
+        error,
+        'Unable to process voice consultation turn.'
+      ),
+    });
+  }
+});
 
 // Cloud SQL PostgreSQL Authenticated Clinical API Routes
 app.post('/api/db/sync', requireAuth, async (req: AuthRequest, res) => {
@@ -398,7 +521,10 @@ wss.on('connection', async (clientWs: WebSocket) => {
             clientWs.send(
               JSON.stringify({
                 type: 'error',
-                error: err?.message || 'Voice consultation connection interrupted.',
+                error: formatClinicalApiError(
+                  err,
+                  'Voice consultation connection interrupted.'
+                ),
               })
             );
           }
@@ -449,12 +575,36 @@ wss.on('connection', async (clientWs: WebSocket) => {
       clientWs.send(
         JSON.stringify({
           type: 'error',
-          error: err?.message || 'Unable to connect to voice consultation service.',
+          error: formatClinicalApiError(
+            err,
+            'Unable to connect to voice consultation service.'
+          ),
         })
       );
     }
   }
 });
+
+// Ensure any unmatched /api/* route always returns JSON rather than HTML or plain text
+app.all('/api/*', (_req, res) => {
+  res.status(404).json({ error: 'Requested clinical API endpoint was not found.' });
+});
+
+// Global Express JSON error handler for malformed JSON bodies or unexpected middleware errors
+app.use(
+  (
+    err: any,
+    _req: express.Request,
+    res: express.Response,
+    _next: express.NextFunction
+  ) => {
+    console.error('Unhandled Express Error:', err);
+    if (res.headersSent) return;
+    res.status(err?.status || 500).json({
+      error: formatClinicalApiError(err, 'An unexpected server error occurred.'),
+    });
+  }
+);
 
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {

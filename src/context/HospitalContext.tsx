@@ -14,6 +14,7 @@ import {
 } from '../types/hospital';
 import { computeSha256, computeMerkleRoot, syncComputePseudoHash } from '../utils/crypto';
 import { ToastMessage } from '../components/Toast';
+import { safeParseJson } from '../lib/http';
 import {
   auth,
   db,
@@ -596,8 +597,12 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         headers: { Authorization: `Bearer ${token}` },
       });
 
-      if (res.ok) {
-        const data = await res.json();
+      const parsed = await safeParseJson<{ intakes?: any[]; consultations?: any[]; prescriptions?: any[] }>(
+        res,
+        'Unable to load clinical records.'
+      );
+      if (parsed.ok && parsed.data) {
+        const data = parsed.data;
         if (Array.isArray(data.intakes) && data.intakes.length > 0) {
           const mappedIntakes: SymptomIntake[] = data.intakes.map((row: any) => ({
             id: row.id,

@@ -14,6 +14,7 @@ import {
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { AudioTranscriber } from './AudioTranscriber';
+import { safeParseJson } from '../lib/http';
 import {
   Send,
   BookOpen,
@@ -218,11 +219,18 @@ export const GeminiChatbot: React.FC = () => {
         }),
       });
 
-      const data = await response.json();
-      if (!response.ok || data.error) {
-        throw new Error(data.error || 'Unable to retrieve clinical guidance.');
+      const parsed = await safeParseJson<{
+        reply?: string;
+        webSources?: { title: string; uri: string }[];
+        mapPlaces?: { title: string; uri: string; reviewSnippets?: string[] }[];
+        error?: string;
+      }>(response, 'Unable to retrieve clinical guidance.');
+
+      if (!parsed.ok || parsed.error || !parsed.data) {
+        throw new Error(parsed.error || 'Unable to retrieve clinical guidance.');
       }
 
+      const data = parsed.data;
       const replyTs = Date.now();
       const replyMsg: DeskMessage = {
         id: `desk-${replyTs}`,

@@ -1,5 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { Mic, Square, Loader2, AlertCircle } from 'lucide-react';
+import { safeParseJson } from '../lib/http';
 
 interface AudioTranscriberProps {
   onTranscriptionComplete: (text: string) => void;
@@ -57,13 +58,16 @@ export const AudioTranscriber: React.FC<AudioTranscriberProps> = ({
                 }),
               });
 
-              const data = await response.json();
-              if (!response.ok || data.error) {
-                throw new Error(data.error || 'Unable to transcribe clinical dictation.');
+              const parsed = await safeParseJson<{ transcription?: string; error?: string }>(
+                response,
+                'Unable to transcribe clinical dictation.'
+              );
+              if (!parsed.ok || parsed.error) {
+                throw new Error(parsed.error || 'Unable to transcribe clinical dictation.');
               }
 
-              if (data.transcription) {
-                onTranscriptionComplete(data.transcription);
+              if (parsed.data?.transcription) {
+                onTranscriptionComplete(parsed.data.transcription);
               }
             } catch (innerErr: any) {
               setError(innerErr?.message || 'Unable to transcribe audio');
