@@ -1,9 +1,31 @@
-export type UserRole = 'Patient' | 'Doctor' | 'HealthOfficer' | 'Admin';
+export type ClinicianRole = 'Doctor' | 'Dentist' | 'Surgeon';
+export type RequestedRole = 'Patient' | ClinicianRole;
+export type UserRole = 'Patient' | ClinicianRole | 'Admin';
+export type VerificationStatus = 'approved' | 'pending' | 'rejected';
+
+export type WorkspaceTab =
+  | 'lounge'
+  | 'consult'
+  | 'patient'
+  | 'doctor'
+  | 'wards'
+  | 'labs'
+  | 'pharmacy'
+  | 'referrals'
+  | 'admin'
+  | 'epidemiology'
+  | 'ledger';
 
 export interface UserProfile {
   id: string;
   name: string;
   role: UserRole;
+  requestedRole: RequestedRole;
+  verificationStatus: VerificationStatus;
+  isSuperAdmin: boolean;
+  verifiedBy?: string;
+  verifiedAt?: number;
+  rejectionReason?: string;
   walletAddress: string;
   licenseNumber?: string;
   specialty?: string;
@@ -15,6 +37,44 @@ export interface UserProfile {
   identityHash?: string;
   email?: string;
   avatarUrl?: string;
+}
+
+export interface RegisteredUserRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  requestedRole: RequestedRole;
+  verificationStatus: VerificationStatus;
+  verifiedBy?: string;
+  verifiedAt?: number;
+  rejectionReason?: string;
+  city?: string;
+  country?: string;
+  specialty?: string;
+  facilityName?: string;
+  walletAddress?: string;
+  onboarded: boolean;
+  createdAt?: number;
+}
+
+export interface AdminRosterEntry {
+  uid: string;
+  email: string;
+  displayName: string;
+  grantedBy: string;
+  createdAt?: number;
+}
+
+export interface VerifiedClinicianCard {
+  clinicianUid: string;
+  displayName: string;
+  role: ClinicianRole;
+  specialty?: string;
+  facilityName?: string;
+  city?: string;
+  country?: string;
+  active: boolean;
 }
 
 export type TriageSeverity = 'Low' | 'Moderate' | 'High' | 'Critical';
@@ -231,4 +291,3 @@ export interface DispatchDraft {
   subject?: string;
   body?: string;
 }
-

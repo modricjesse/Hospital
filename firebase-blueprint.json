@@ -2,13 +2,18 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "Real authenticated user profile in Hospi-Chain Global",
+      "description": "Real authenticated user profile with Admin-controlled RBAC and verification status in Hospi-Chain Global",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Firebase Auth UID" },
         "email": { "type": "string", "maxLength": 254, "description": "User email address" },
         "displayName": { "type": "string", "maxLength": 120, "description": "Full name of the user" },
-        "role": { "type": "string", "enum": ["Patient", "Doctor", "HealthOfficer", "Admin"], "description": "Assigned clinical role" },
+        "role": { "type": "string", "enum": ["Patient", "Doctor", "Dentist", "Surgeon", "Admin"], "description": "Active authorized role" },
+        "requestedRole": { "type": "string", "enum": ["Patient", "Doctor", "Dentist", "Surgeon"], "description": "Role requested during signup awaiting admin approval" },
+        "verificationStatus": { "type": "string", "enum": ["approved", "pending", "rejected"], "description": "Admin verification state" },
+        "verifiedBy": { "type": "string", "maxLength": 128, "description": "UID or email of approving Super Admin" },
+        "verifiedAt": { "type": "string", "format": "date-time", "description": "Timestamp of admin verification" },
+        "rejectionReason": { "type": "string", "maxLength": 300, "description": "Optional explanation if clinician request was rejected" },
         "walletAddress": { "type": "string", "maxLength": 64, "description": "Cryptographic credential identifier" },
         "country": { "type": "string", "maxLength": 80, "description": "User country" },
         "city": { "type": "string", "maxLength": 80, "description": "User city" },
@@ -18,7 +23,37 @@
         "identityHash": { "type": "string", "maxLength": 128, "description": "SHA-256 identity genesis hash" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
-      "required": ["uid", "email", "displayName", "role", "createdAt"]
+      "required": ["uid", "email", "displayName", "role", "requestedRole", "verificationStatus", "createdAt"]
+    },
+    "AdminEntry": {
+      "title": "AdminEntry",
+      "description": "Super Admin roster entry authorized to verify clinicians and assign roles",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Authorized Super Admin Firebase UID" },
+        "email": { "type": "string", "maxLength": 254, "description": "Super Admin email address" },
+        "displayName": { "type": "string", "maxLength": 120, "description": "Super Admin display name" },
+        "grantedBy": { "type": "string", "maxLength": 128, "description": "Email or UID of granting Super Admin" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["uid", "email", "displayName", "grantedBy", "createdAt"]
+    },
+    "ClinicianDirectoryEntry": {
+      "title": "ClinicianDirectoryEntry",
+      "description": "Public non-PII card for an admin-verified clinician shown to patients in the Waiting Room",
+      "type": "object",
+      "properties": {
+        "clinicianUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Verified clinician UID" },
+        "displayName": { "type": "string", "maxLength": 120, "description": "Clinician display name" },
+        "role": { "type": "string", "enum": ["Doctor", "Dentist", "Surgeon"], "description": "Verified clinical title" },
+        "specialty": { "type": "string", "maxLength": 120, "description": "Medical specialty" },
+        "facilityName": { "type": "string", "maxLength": 160, "description": "Hospital or clinic name" },
+        "city": { "type": "string", "maxLength": 80, "description": "City" },
+        "country": { "type": "string", "maxLength": 80, "description": "Country" },
+        "active": { "type": "boolean", "description": "Whether clinician is currently verified and listed" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["clinicianUid", "displayName", "role", "active", "updatedAt"]
     },
     "BlockchainBlockRecord": {
       "title": "BlockchainBlockRecord",
@@ -77,7 +112,7 @@
     },
     "WardBedAssignment": {
       "title": "WardBedAssignment",
-      "description": "Isolation ward bed state and decontamination audit record",
+      "description": "Isolation ward bed state and decontamination audit record (Verified Clinicians & Super Admins only)",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID of recording clinician" },
@@ -92,7 +127,7 @@
     },
     "LabOrder": {
       "title": "LabOrder",
-      "description": "Diagnostic laboratory order and specimen chain-of-custody record",
+      "description": "Diagnostic laboratory order and specimen chain-of-custody record (Verified Clinicians & Super Admins only)",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID of ordering clinician" },
@@ -110,7 +145,7 @@
     },
     "HospitalReferral": {
       "title": "HospitalReferral",
-      "description": "Inter-hospital emergency referral and ambulance transfer record",
+      "description": "Inter-hospital emergency referral and ambulance transfer record (Verified Clinicians & Super Admins only)",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "UID of initiating clinician" },
@@ -129,7 +164,15 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/User" },
-      "description": "Real user profiles indexed by Firebase Auth UID"
+      "description": "Real user profiles with Admin-controlled clinician verification and role assignment"
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminEntry" },
+      "description": "Super Admin roster authorized to verify clinicians and assign roles"
+    },
+    "/clinicianDirectory/{clinicianId}": {
+      "schema": { "$ref": "#/entities/ClinicianDirectoryEntry" },
+      "description": "Public non-PII directory of admin-verified doctors, dentists, and surgeons"
     },
     "/blocks/{blockId}": {
       "schema": { "$ref": "#/entities/BlockchainBlockRecord" },

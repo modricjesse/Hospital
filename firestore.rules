@@ -39,18 +39,31 @@ service cloud.firestore {
       );
     }
 
+    function isApprovedClinician() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.verificationStatus == 'approved'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['Doctor', 'Dentist', 'Surgeon'];
+    }
+
     // Entity Validation Blueprints
     function isValidUser(data) {
-      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt'])
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'requestedRole', 'verificationStatus', 'createdAt'])
         && data.keys().hasOnly([
-          'uid', 'email', 'displayName', 'role', 'walletAddress',
-          'country', 'city', 'specialty', 'facilityName', 'onboarded', 'identityHash',
-          'createdAt', 'updatedAt'
+          'uid', 'email', 'displayName', 'role', 'requestedRole', 'verificationStatus',
+          'verifiedBy', 'verifiedAt', 'rejectionReason',
+          'walletAddress', 'country', 'city', 'specialty', 'facilityName',
+          'onboarded', 'identityHash', 'createdAt', 'updatedAt'
         ])
-        && data.uid is string && isValidId(data.uid) && data.uid == request.auth.uid
+        && data.uid is string && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
-        && data.role in ['Patient', 'Doctor', 'HealthOfficer', 'Admin']
+        && data.role in ['Patient', 'Doctor', 'Dentist', 'Surgeon', 'Admin']
+        && data.requestedRole in ['Patient', 'Doctor', 'Dentist', 'Surgeon']
+        && data.verificationStatus in ['approved', 'pending', 'rejected']
+        && (!('verifiedBy' in data) || (data.verifiedBy is string && data.verifiedBy.size() <= 128))
+        && (!('verifiedAt' in data) || data.verifiedAt is timestamp)
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
         && (!('walletAddress' in data) || (data.walletAddress is string && data.walletAddress.size() <= 64))
         && (!('country' in data) || (data.country is string && data.country.size() <= 80))
         && (!('city' in data) || (data.city is string && data.city.size() <= 80))
@@ -59,6 +72,32 @@ service cloud.firestore {
         && (!('onboarded' in data) || data.onboarded is bool)
         && (!('identityHash' in data) || (data.identityHash is string && data.identityHash.size() <= 128))
         && data.createdAt is timestamp;
+    }
+
+    function isValidAdminEntry(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'grantedBy', 'createdAt'])
+        && data.uid is string && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidClinicianDirectoryEntry(data) {
+      return data.keys().hasAll(['clinicianUid', 'displayName', 'role', 'active', 'updatedAt'])
+        && data.keys().hasOnly([
+          'clinicianUid', 'displayName', 'role', 'specialty', 'facilityName', 'city', 'country', 'active', 'updatedAt'
+        ])
+        && data.clinicianUid is string && isValidId(data.clinicianUid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['Doctor', 'Dentist', 'Surgeon']
+        && (!('specialty' in data) || (data.specialty is string && data.specialty.size() <= 120))
+        && (!('facilityName' in data) || (data.facilityName is string && data.facilityName.size() <= 160))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 80))
+        && (!('country' in data) || (data.country is string && data.country.size() <= 80))
+        && data.active is bool
+        && data.updatedAt is timestamp;
     }
 
     function isValidBlockRecord(data) {
@@ -174,7 +213,7 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    // Users Collection (PII Isolated to Owner or Admin; first-time profile setup prevents Admin escalation)
+    // Users Collection: Zero Self-Promotion — Clinician Roles Require Super Admin Authorization
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -182,25 +221,82 @@ service cloud.firestore {
         && isValidId(userId)
         && isOwner(userId)
         && isValidUser(incoming())
-        && incoming().role in ['Patient', 'Doctor']
-        && incoming().createdAt == request.time;
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && (
+          isAdmin() ||
+          (
+            incoming().role == 'Patient'
+            && (
+              (incoming().requestedRole == 'Patient' && incoming().verificationStatus == 'approved') ||
+              (incoming().requestedRole in ['Doctor', 'Dentist', 'Surgeon'] && incoming().verificationStatus == 'pending')
+            )
+            && !('verifiedBy' in incoming())
+            && !('verifiedAt' in incoming())
+            && !('rejectionReason' in incoming())
+          )
+        );
       allow update: if isVerifiedUser()
         && isValidId(userId)
         && isValidUser(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (isOwner(userId)
-            && incoming().role in ['Patient', 'Doctor']
-            && (existing().onboarded != true || incoming().role == existing().role)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'role', 'walletAddress', 'country', 'city',
-              'specialty', 'facilityName', 'onboarded', 'identityHash', 'updatedAt'
-            ])
-            && incoming().updatedAt == request.time)
+          (
+            isOwner(userId)
+            && (
+              (
+                existing().onboarded != true
+                && incoming().role == 'Patient'
+                && (
+                  (incoming().requestedRole == 'Patient' && incoming().verificationStatus == 'approved') ||
+                  (incoming().requestedRole in ['Doctor', 'Dentist', 'Surgeon'] && incoming().verificationStatus == 'pending')
+                )
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'role', 'requestedRole', 'verificationStatus', 'walletAddress',
+                  'country', 'city', 'specialty', 'facilityName', 'onboarded', 'identityHash', 'updatedAt'
+                ])
+              ) ||
+              (
+                existing().onboarded == true
+                && incoming().role == existing().role
+                && ('requestedRole' in existing() ? incoming().requestedRole == existing().requestedRole : incoming().requestedRole == 'Patient')
+                && ('verificationStatus' in existing() ? incoming().verificationStatus == existing().verificationStatus : incoming().verificationStatus == 'approved' && incoming().role == 'Patient')
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'country', 'city', 'specialty', 'facilityName', 'updatedAt'
+                ])
+              )
+            )
+          )
         );
       allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Super Admin Roster (Owner can verify own status; only Super Admins can list/grant/revoke)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(adminId)
+        && isValidAdminEntry(incoming())
+        && incoming().uid == adminId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminId) && adminId != request.auth.uid;
+    }
+
+    // Public Non-PII Verified Clinician Directory (Written ONLY by Super Admin when authorizing clinicians)
+    match /clinicianDirectory/{clinicianId} {
+      allow get: if isValidId(clinicianId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin()
+        && isValidId(clinicianId)
+        && isValidClinicianDirectoryEntry(incoming())
+        && incoming().clinicianUid == clinicianId
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(clinicianId);
     }
 
     // Append-Only SHA-256 Blockchain Ledger Blocks (Tamper-Evident: Create & Read only)
@@ -214,12 +310,12 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Clinical Symptom Intakes (Owner-scoped or Admin)
+    // Clinical Symptom Intakes (Owner Patient, Verified Clinician, or Super Admin)
     match /intakes/{intakeId} {
       allow get: if isValidId(intakeId) && (
-        (isSignedIn() && existing().patientId == request.auth.uid) || isAdmin()
+        (isSignedIn() && existing().patientId == request.auth.uid) || isApprovedClinician() || isAdmin()
       );
-      allow list: if isSignedIn() && (existing().patientId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().patientId == request.auth.uid || isApprovedClinician() || isAdmin());
       allow create: if isVerifiedUser()
         && isValidId(intakeId)
         && isValidIntake(incoming())
@@ -231,12 +327,13 @@ service cloud.firestore {
         && isValidIntake(incoming())
         && incoming().patientId == existing().patientId
         && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
         && (
           isAdmin() ||
+          isApprovedClinician() ||
           (existing().patientId == request.auth.uid
             && existing().status != 'Discharged'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['clinicalNotes', 'status', 'updatedAt'])
-            && incoming().updatedAt == request.time)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['clinicalNotes', 'updatedAt']))
         );
       allow delete: if isValidId(intakeId) && isAdmin();
     }
@@ -253,82 +350,64 @@ service cloud.firestore {
       allow delete: if isValidId(chatId) && isSignedIn() && existing().userId == request.auth.uid;
     }
 
-    // Isolation Ward Bed Assignments
+    // Isolation Ward Bed Assignments (Verified Clinicians & Super Admins ONLY)
     match /wardBeds/{bedId} {
-      allow get: if isValidId(bedId) && (
-        (isSignedIn() && existing().ownerId == request.auth.uid) || isAdmin()
-      );
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow create: if isVerifiedUser()
+      allow get: if isValidId(bedId) && (isApprovedClinician() || isAdmin());
+      allow list: if isApprovedClinician() || isAdmin();
+      allow create: if (isApprovedClinician() || isAdmin())
         && isValidId(bedId)
         && isValidWardBed(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time;
-      allow update: if isVerifiedUser()
+      allow update: if (isApprovedClinician() || isAdmin())
         && isValidId(bedId)
         && isValidWardBed(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
-        && (
-          isAdmin() ||
-          (existing().ownerId == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'patientName', 'pathogenPrecaution', 'updatedAt'])
-            && incoming().updatedAt == request.time)
-        );
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'patientName', 'pathogenPrecaution', 'updatedAt'])
+        && incoming().updatedAt == request.time;
       allow delete: if isValidId(bedId) && isAdmin();
     }
 
-    // Laboratory & Diagnostic Orders
+    // Laboratory & Diagnostic Orders (Verified Clinicians & Super Admins ONLY)
     match /labOrders/{orderId} {
-      allow get: if isValidId(orderId) && (
-        (isSignedIn() && existing().ownerId == request.auth.uid) || isAdmin()
-      );
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow create: if isVerifiedUser()
+      allow get: if isValidId(orderId) && (isApprovedClinician() || isAdmin());
+      allow list: if isApprovedClinician() || isAdmin();
+      allow create: if (isApprovedClinician() || isAdmin())
         && isValidId(orderId)
         && isValidLabOrder(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().status == 'Ordered'
         && incoming().createdAt == request.time;
-      allow update: if isVerifiedUser()
+      allow update: if (isApprovedClinician() || isAdmin())
         && isValidId(orderId)
         && isValidLabOrder(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
-        && (
-          isAdmin() ||
-          (existing().ownerId == request.auth.uid
-            && existing().status != 'Result_Verified'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resultSummary', 'isPanicValue', 'updatedAt'])
-            && incoming().updatedAt == request.time)
-        );
+        && existing().status != 'Result_Verified'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resultSummary', 'isPanicValue', 'updatedAt'])
+        && incoming().updatedAt == request.time;
       allow delete: if isValidId(orderId) && isAdmin();
     }
 
-    // Inter-Hospital Referrals & Ambulance Dispatches
+    // Inter-Hospital Referrals & Ambulance Dispatches (Verified Clinicians & Super Admins ONLY)
     match /hospitalReferrals/{referralId} {
-      allow get: if isValidId(referralId) && (
-        (isSignedIn() && existing().ownerId == request.auth.uid) || isAdmin()
-      );
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow create: if isVerifiedUser()
+      allow get: if isValidId(referralId) && (isApprovedClinician() || isAdmin());
+      allow list: if isApprovedClinician() || isAdmin();
+      allow create: if (isApprovedClinician() || isAdmin())
         && isValidId(referralId)
         && isValidHospitalReferral(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().status == 'Requested'
         && incoming().createdAt == request.time;
-      allow update: if isVerifiedUser()
+      allow update: if (isApprovedClinician() || isAdmin())
         && isValidId(referralId)
         && isValidHospitalReferral(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
-        && (
-          isAdmin() ||
-          (existing().ownerId == request.auth.uid
-            && existing().status != 'Admitted'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ambulanceUnit', 'handoverSummary', 'updatedAt'])
-            && incoming().updatedAt == request.time)
-        );
+        && existing().status != 'Admitted'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ambulanceUnit', 'handoverSummary', 'updatedAt'])
+        && incoming().updatedAt == request.time;
       allow delete: if isValidId(referralId) && isAdmin();
     }
 

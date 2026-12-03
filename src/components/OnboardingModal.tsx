@@ -1,22 +1,31 @@
 import React, { useState } from 'react';
 import { useHospital } from '../context/HospitalContext';
+import { ClinicianRole, RequestedRole } from '../types/hospital';
 import { HospiChainLogo } from './HospiChainLogo';
 import {
   User,
   Stethoscope,
   MapPin,
   ShieldCheck,
+  ShieldAlert,
   RefreshCw,
   Building2,
   Compass,
 } from 'lucide-react';
+
+const CLINICIAN_TITLES: { value: ClinicianRole; label: string; hint: string }[] = [
+  { value: 'Doctor', label: 'Doctor', hint: 'General Medicine & Triage' },
+  { value: 'Dentist', label: 'Dentist', hint: 'Dental & Oral Care' },
+  { value: 'Surgeon', label: 'Surgeon', hint: 'Surgical & Trauma Care' },
+];
 
 export const OnboardingModal: React.FC = () => {
   const { currentUser, firebaseUser, completeUserOnboarding, isSavingOnboarding, signOutFirebase } =
     useHospital();
 
   const [name, setName] = useState(currentUser.name || firebaseUser?.displayName || '');
-  const [role, setRole] = useState<'Patient' | 'Doctor'>('Patient');
+  const [accountTrack, setAccountTrack] = useState<'Patient' | 'Clinician'>('Patient');
+  const [clinicianTitle, setClinicianTitle] = useState<ClinicianRole>('Doctor');
   const [city, setCity] = useState(currentUser.city || '');
   const [country, setCountry] = useState(currentUser.country || '');
   const [specialty, setSpecialty] = useState('');
@@ -44,7 +53,7 @@ export const OnboardingModal: React.FC = () => {
             if (detectedCountry) setCountry(detectedCountry);
           }
         } catch {
-          // Allow manual input if reverse geocoding is unavailable
+          // Allow manual entry
         } finally {
           setIsLocating(false);
         }
@@ -64,17 +73,20 @@ export const OnboardingModal: React.FC = () => {
       return;
     }
     if (!city.trim() || !country.trim()) {
-      setFormError('Please enter your city and country so Hospi-Chain can personalize global hospital maps.');
+      setFormError('Please enter your city and country so we can match local hospitals.');
       return;
     }
 
+    const requestedRole: RequestedRole =
+      accountTrack === 'Patient' ? 'Patient' : clinicianTitle;
+
     await completeUserOnboarding({
       name: name.trim(),
-      role,
+      requestedRole,
       city: city.trim(),
       country: country.trim(),
-      specialty: role === 'Doctor' ? specialty.trim() : undefined,
-      facilityName: role === 'Doctor' ? facilityName.trim() : undefined,
+      specialty: accountTrack === 'Clinician' ? specialty.trim() : undefined,
+      facilityName: accountTrack === 'Clinician' ? facilityName.trim() : undefined,
     });
   };
 
@@ -88,10 +100,10 @@ export const OnboardingModal: React.FC = () => {
               <HospiChainLogo size="sm" showWordmark />
             </div>
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-              Complete Your Verified Profile
+              Set Up Your Account
             </h1>
             <p className="text-xs sm:text-sm text-teal-100">
-              Signed in as {firebaseUser?.email}. Your profile is anchored to your SHA-256 health wallet.
+              Signed in as {firebaseUser?.email}. Tell us how you will use Hospi-Chain.
             </p>
           </div>
           {firebaseUser?.photoURL && (
@@ -106,61 +118,111 @@ export const OnboardingModal: React.FC = () => {
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-6 sm:p-8 space-y-5">
-          {/* Role Selection */}
+          {/* Role Track Selection */}
           <div className="space-y-2">
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              How are you using Hospi-Chain?
+              Choose your account type
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => setRole('Patient')}
+                onClick={() => setAccountTrack('Patient')}
                 className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
-                  role === 'Patient'
+                  accountTrack === 'Patient'
                     ? 'border-teal-600 bg-teal-50/70 dark:bg-teal-950/50 ring-1 ring-teal-600'
                     : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
                 }`}
               >
-                <div className="flex items-center gap-2.5 mb-1.5">
-                  <User
-                    className={`h-4 w-4 ${
-                      role === 'Patient' ? 'text-teal-700 dark:text-teal-400' : 'text-slate-400'
-                    }`}
-                  />
-                  <span className="font-semibold text-sm text-slate-900 dark:text-white">
-                    Patient / Visitor
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="inline-flex items-center gap-2 font-semibold text-sm text-slate-900 dark:text-white">
+                    <User
+                      className={`h-4 w-4 ${
+                        accountTrack === 'Patient'
+                          ? 'text-teal-700 dark:text-teal-400'
+                          : 'text-slate-400'
+                      }`}
+                    />
+                    <span>Patient</span>
+                  </span>
+                  <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                    Instant access
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-snug">
-                  Consult physicians, manage prescriptions, explore wellness guides, and find hospitals worldwide.
+                  Enter the Waiting Room, talk with verified doctors, and view your own medical records.
                 </p>
               </button>
 
               <button
                 type="button"
-                onClick={() => setRole('Doctor')}
+                onClick={() => setAccountTrack('Clinician')}
                 className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
-                  role === 'Doctor'
+                  accountTrack === 'Clinician'
                     ? 'border-teal-600 bg-teal-50/70 dark:bg-teal-950/50 ring-1 ring-teal-600'
                     : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
                 }`}
               >
-                <div className="flex items-center gap-2.5 mb-1.5">
-                  <Stethoscope
-                    className={`h-4 w-4 ${
-                      role === 'Doctor' ? 'text-teal-700 dark:text-teal-400' : 'text-slate-400'
-                    }`}
-                  />
-                  <span className="font-semibold text-sm text-slate-900 dark:text-white">
-                    Doctor / Clinician
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="inline-flex items-center gap-2 font-semibold text-sm text-slate-900 dark:text-white">
+                    <Stethoscope
+                      className={`h-4 w-4 ${
+                        accountTrack === 'Clinician'
+                          ? 'text-teal-700 dark:text-teal-400'
+                          : 'text-slate-400'
+                      }`}
+                    />
+                    <span>Medical Staff</span>
+                  </span>
+                  <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                    Admin verified
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-snug">
-                  Triage incoming patients, manage wards, verify lab orders, dispense e-prescriptions, and issue referrals.
+                  Doctors, dentists, and surgeons requesting access to Triage, Wards, Labs, Pharmacy, and Referrals.
                 </p>
               </button>
             </div>
           </div>
+
+          {/* Clinician Specific Title + Admin Verification Notice */}
+          {accountTrack === 'Clinician' && (
+            <div className="space-y-4 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/60 dark:bg-amber-950/25 p-4">
+              <div className="flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+                <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">
+                  <strong>Admin verification required:</strong> To protect patient privacy, clinical accounts stay locked until a Hospi-Chain Super Admin reviews and authorizes your role.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Requested Clinical Role
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {CLINICIAN_TITLES.map((item) => {
+                    const selected = clinicianTitle === item.value;
+                    return (
+                      <button
+                        key={item.value}
+                        type="button"
+                        onClick={() => setClinicianTitle(item.value)}
+                        className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                          selected
+                            ? 'border-teal-600 bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 ring-1 ring-teal-600'
+                            : 'border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold">{item.label}</div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {item.hint}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Full Name */}
           <div className="space-y-1.5">
@@ -176,7 +238,9 @@ export const OnboardingModal: React.FC = () => {
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Dr. Maya Lin or Daniel Carter"
+              placeholder={
+                accountTrack === 'Clinician' ? 'e.g. Dr. Maya Lin' : 'e.g. Daniel Carter'
+              }
               className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-600"
             />
           </div>
@@ -186,7 +250,7 @@ export const OnboardingModal: React.FC = () => {
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
                 <MapPin className="h-3.5 w-3.5 text-teal-600" />
-                <span>Your Location (Global Care Routing)</span>
+                <span>Your City &amp; Country</span>
               </label>
               <button
                 type="button"
@@ -218,25 +282,25 @@ export const OnboardingModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Optional Clinician Fields */}
-          {role === 'Doctor' && (
+          {/* Optional Clinician Practice Info */}
+          {accountTrack === 'Clinician' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Clinical Specialty
+                  Specialty (Optional)
                 </label>
                 <input
                   type="text"
                   value={specialty}
                   onChange={(e) => setSpecialty(e.target.value)}
-                  placeholder="e.g. Internal Medicine"
+                  placeholder="e.g. Family Medicine, Orthodontics"
                   className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-600"
                 />
               </div>
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1">
                   <Building2 className="h-3.5 w-3.5 text-slate-400" />
-                  <span>Hospital / Practice</span>
+                  <span>Hospital / Clinic (Optional)</span>
                 </label>
                 <input
                   type="text"
@@ -272,7 +336,13 @@ export const OnboardingModal: React.FC = () => {
               ) : (
                 <ShieldCheck className="h-4 w-4" />
               )}
-              <span>{isSavingOnboarding ? 'Sealing Identity Block…' : 'Enter Hospi-Chain'}</span>
+              <span>
+                {isSavingOnboarding
+                  ? 'Saving Account…'
+                  : accountTrack === 'Clinician'
+                  ? `Request ${clinicianTitle} Verification`
+                  : 'Enter as Patient'}
+              </span>
             </button>
           </div>
         </form>

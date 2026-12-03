@@ -2,6 +2,12 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import {
   UserProfile,
   UserRole,
+  ClinicianRole,
+  RequestedRole,
+  VerificationStatus,
+  RegisteredUserRecord,
+  AdminRosterEntry,
+  VerifiedClinicianCard,
   SymptomIntake,
   ConsultationSession,
   OnChainRecord,
@@ -22,6 +28,7 @@ import {
   ReferralAcuity,
   ReferralStatus,
 } from '../types/hospital';
+import { PRIMARY_SUPER_ADMIN_EMAIL, isClinicianRole } from '../lib/rbac';
 import { computeSha256, computeMerkleRoot, syncComputePseudoHash } from '../utils/crypto';
 import { ToastMessage } from '../components/Toast';
 import { safeParseJson } from '../lib/http';
@@ -47,6 +54,7 @@ import {
   doc,
   setDoc,
   updateDoc,
+  deleteDoc,
   getDoc,
   getDocs,
   addDoc,
@@ -57,7 +65,7 @@ import {
 
 export interface OnboardingPayload {
   name: string;
-  role: 'Patient' | 'Doctor';
+  requestedRole: RequestedRole;
   city: string;
   country: string;
   specialty?: string;
@@ -77,6 +85,29 @@ interface HospitalContextType {
   needsOnboarding: boolean;
   isSavingOnboarding: boolean;
   completeUserOnboarding: (payload: OnboardingPayload) => Promise<boolean>;
+  refreshAccountStatus: () => Promise<void>;
+  isRefreshingAccount: boolean;
+
+  // Super Admin Verification & Role Authorization
+  registeredUsers: RegisteredUserRecord[];
+  adminRoster: AdminRosterEntry[];
+  verifiedClinicians: VerifiedClinicianCard[];
+  isLoadingAdminData: boolean;
+  fetchAdminDirectory: () => Promise<void>;
+  approveClinicianAccount: (
+    targetUser: RegisteredUserRecord,
+    assignedRole: ClinicianRole
+  ) => Promise<boolean>;
+  rejectClinicianAccount: (
+    targetUser: RegisteredUserRecord,
+    reason: string
+  ) => Promise<boolean>;
+  updateUserRoleAsAdmin: (
+    targetUser: RegisteredUserRecord,
+    newRole: 'Patient' | ClinicianRole
+  ) => Promise<boolean>;
+  grantSuperAdmin: (targetUser: RegisteredUserRecord) => Promise<boolean>;
+  revokeSuperAdmin: (targetUser: RegisteredUserRecord) => Promise<boolean>;
 
   // Firebase Auth & State
   firebaseUser: FirebaseUser | null;
@@ -208,6 +239,9 @@ const GUEST_PLACEHOLDER_USER: UserProfile = {
   id: 'guest',
   name: 'Hospi-Chain Member',
   role: 'Patient',
+  requestedRole: 'Patient',
+  verificationStatus: 'approved',
+  isSuperAdmin: false,
   walletAddress: '0x0000000000000000000000000000000000000000',
   city: 'Global Network',
   country: 'Worldwide',
@@ -416,6 +450,11 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [currentUser, setCurrentUser] = useState<UserProfile>(GUEST_PLACEHOLDER_USER);
   const [needsOnboarding, setNeedsOnboarding] = useState<boolean>(false);
   const [isSavingOnboarding, setIsSavingOnboarding] = useState<boolean>(false);
+  const [isRefreshingAccount, setIsRefreshingAccount] = useState<boolean>(false);
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUserRecord[]>([]);
+  const [adminRoster, setAdminRoster] = useState<AdminRosterEntry[]>([]);
+  const [verifiedClinicians, setVerifiedClinicians] = useState<VerifiedClinicianCard[]>([]);
+  const [isLoadingAdminData, setIsLoadingAdminData] = useState<boolean>(false);
   const [isMining, setIsMining] = useState<boolean>(false);
   const [activeSession, setActiveSession] = useState<ConsultationSession | null>(null);
   const [originalNotesStore, setOriginalNotesStore] = useState<Record<string, string>>({});
@@ -1189,6 +1228,297 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   }, [firebaseUser, hydrateRecordsFromServer, addToast]);
 
+  // Fetch public non-PII verified clinicians directory (safe for patients & admins)
+  const fetchVerifiedClinicians = useCallback(async () => {
+    try {
+      const snap = await getDocs(collection(db, 'clinicianDirectory'));
+      const list: VerifiedClinicianCard[] = snap.docs
+        .map((d) => {
+          const data = d.data() as any;
+          const role: ClinicianRole = isClinicianRole(data.role) ? data.role : 'Doctor';
+          return {
+            clinicianUid: String(data.clinicianUid || d.id),
+            displayName: String(data.displayName || 'Verified Clinician'),
+            role,
+            specialty: data.specialty ? String(data.specialty) : undefined,
+            facilityName: data.facilityName ? String(data.facilityName) : undefined,
+            city: data.city ? String(data.city) : undefined,
+            country: data.country ? String(data.country) : undefined,
+            active: data.active !== false,
+          };
+        })
+        .filter((c) => c.active);
+      setVerifiedClinicians(list);
+    } catch (err) {
+      console.warn('Verified clinician directory lookup skipped:', err);
+    }
+  }, []);
+
+  // Fetch full user directory & Super Admin roster (Super Admin only)
+  const fetchAdminDirectory = useCallback(async () => {
+    setIsLoadingAdminData(true);
+    try {
+      const [usersSnap, adminsSnap] = await Promise.all([
+        getDocs(collection(db, 'users')),
+        getDocs(collection(db, 'admins')),
+      ]);
+
+      const usersList: RegisteredUserRecord[] = usersSnap.docs
+        .map((d) => {
+          const data = d.data() as any;
+          const rawRole = String(data.role || 'Patient');
+          const role: UserRole =
+            rawRole === 'Admin' ||
+            rawRole === 'Doctor' ||
+            rawRole === 'Dentist' ||
+            rawRole === 'Surgeon'
+              ? (rawRole as UserRole)
+              : 'Patient';
+
+          const rawReq = String(data.requestedRole || (isClinicianRole(rawRole) ? rawRole : 'Patient'));
+          const requestedRole: RequestedRole =
+            rawReq === 'Doctor' || rawReq === 'Dentist' || rawReq === 'Surgeon'
+              ? (rawReq as RequestedRole)
+              : 'Patient';
+
+          // Legacy accounts that had role='Doctor' without explicit verificationStatus are treated as pending
+          let verificationStatus: VerificationStatus = 'approved';
+          if (
+            data.verificationStatus === 'pending' ||
+            data.verificationStatus === 'rejected' ||
+            data.verificationStatus === 'approved'
+          ) {
+            verificationStatus = data.verificationStatus;
+          } else if (isClinicianRole(rawRole)) {
+            verificationStatus = 'pending';
+          }
+
+          return {
+            uid: String(data.uid || d.id),
+            email: String(data.email || ''),
+            displayName: String(data.displayName || 'Hospi-Chain Member'),
+            role,
+            requestedRole,
+            verificationStatus,
+            verifiedBy: data.verifiedBy ? String(data.verifiedBy) : undefined,
+            verifiedAt: data.verifiedAt?.toMillis ? data.verifiedAt.toMillis() : undefined,
+            rejectionReason: data.rejectionReason ? String(data.rejectionReason) : undefined,
+            city: data.city ? String(data.city) : undefined,
+            country: data.country ? String(data.country) : undefined,
+            specialty: data.specialty ? String(data.specialty) : undefined,
+            facilityName: data.facilityName ? String(data.facilityName) : undefined,
+            walletAddress: data.walletAddress ? String(data.walletAddress) : undefined,
+            onboarded: Boolean(data.onboarded),
+            createdAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : undefined,
+          };
+        })
+        .sort((a, b) => {
+          const score = (u: RegisteredUserRecord) =>
+            u.verificationStatus === 'pending' ? 0 : u.role === 'Admin' ? 1 : 2;
+          return score(a) - score(b) || (b.createdAt || 0) - (a.createdAt || 0);
+        });
+
+      const adminsList: AdminRosterEntry[] = adminsSnap.docs.map((d) => {
+        const data = d.data() as any;
+        return {
+          uid: String(data.uid || d.id),
+          email: String(data.email || ''),
+          displayName: String(data.displayName || 'Super Admin'),
+          grantedBy: String(data.grantedBy || PRIMARY_SUPER_ADMIN_EMAIL),
+          createdAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : undefined,
+        };
+      });
+
+      setRegisteredUsers(usersList);
+      setAdminRoster(adminsList);
+    } catch (err) {
+      console.warn('Admin directory fetch skipped:', err);
+    } finally {
+      setIsLoadingAdminData(false);
+    }
+  }, []);
+
+  // Resolve real user's role, Super Admin status, and verification status from Firestore
+  const resolveUserProfileFromFirestore = useCallback(
+    async (user: FirebaseUser): Promise<{ profile: UserProfile; needsSetup: boolean }> => {
+      const walletAddress = buildWalletFromUid(user.uid);
+      const isPrimaryOwner = user.email?.toLowerCase() === PRIMARY_SUPER_ADMIN_EMAIL;
+
+      let isListedAdmin = false;
+      if (!isPrimaryOwner) {
+        try {
+          const adminDoc = await getDoc(doc(db, 'admins', user.uid));
+          isListedAdmin = adminDoc.exists();
+        } catch {
+          isListedAdmin = false;
+        }
+      }
+
+      const isSuperAdmin = isPrimaryOwner || isListedAdmin;
+
+      let resolvedProfile: UserProfile = {
+        id: user.uid,
+        name: user.displayName || 'Hospi-Chain Member',
+        email: user.email || undefined,
+        role: isSuperAdmin ? 'Admin' : 'Patient',
+        requestedRole: 'Patient',
+        verificationStatus: 'approved',
+        isSuperAdmin,
+        walletAddress,
+        city: '',
+        country: '',
+        jurisdiction: 'Global Care Network',
+        onboarded: isSuperAdmin,
+        avatarUrl: user.photoURL || undefined,
+      };
+
+      let needsSetup = !isSuperAdmin;
+
+      try {
+        const userRef = doc(db, 'users', user.uid);
+        const existingSnap = await getDoc(userRef);
+
+        if (!existingSnap.exists()) {
+          await setDoc(userRef, {
+            uid: user.uid,
+            email: user.email || 'member@hospi-chain.org',
+            displayName: (user.displayName || 'Hospi-Chain Member').slice(0, 120),
+            role: isSuperAdmin ? 'Admin' : 'Patient',
+            requestedRole: 'Patient',
+            verificationStatus: 'approved',
+            walletAddress: walletAddress.slice(0, 64),
+            onboarded: isSuperAdmin,
+            createdAt: serverTimestamp(),
+          });
+          needsSetup = !isSuperAdmin;
+        } else {
+          const data = existingSnap.data() as any;
+          const city = typeof data.city === 'string' ? data.city : '';
+          const country = typeof data.country === 'string' ? data.country : '';
+
+          if (isSuperAdmin) {
+            resolvedProfile = {
+              id: user.uid,
+              name: data.displayName || user.displayName || 'Hospi-Chain Super Admin',
+              email: user.email || data.email || undefined,
+              role: 'Admin',
+              requestedRole: 'Patient',
+              verificationStatus: 'approved',
+              isSuperAdmin: true,
+              walletAddress: data.walletAddress || walletAddress,
+              city,
+              country,
+              specialty: data.specialty || undefined,
+              facilityName: data.facilityName || undefined,
+              jurisdiction: [city, country].filter(Boolean).join(', ') || 'Global Network Control',
+              onboarded: true,
+              identityHash: data.identityHash || undefined,
+              avatarUrl: user.photoURL || undefined,
+            };
+            needsSetup = false;
+
+            // Keep Super Admin user document synchronized with Admin role & approved status
+            if (data.role !== 'Admin' || data.verificationStatus !== 'approved' || !data.requestedRole) {
+              updateDoc(userRef, {
+                role: 'Admin',
+                requestedRole: 'Patient',
+                verificationStatus: 'approved',
+                onboarded: true,
+                updatedAt: serverTimestamp(),
+              }).catch(() => {});
+            }
+          } else {
+            const rawRole = String(data.role || 'Patient');
+            const rawReq = String(
+              data.requestedRole || (isClinicianRole(rawRole) ? rawRole : 'Patient')
+            );
+            const requestedRole: RequestedRole =
+              rawReq === 'Doctor' || rawReq === 'Dentist' || rawReq === 'Surgeon'
+                ? (rawReq as RequestedRole)
+                : 'Patient';
+
+            // Strictly require explicit verificationStatus === 'approved' for any clinical role
+            let verificationStatus: VerificationStatus = 'approved';
+            if (
+              data.verificationStatus === 'pending' ||
+              data.verificationStatus === 'rejected' ||
+              data.verificationStatus === 'approved'
+            ) {
+              verificationStatus = data.verificationStatus;
+            } else if (isClinicianRole(rawRole)) {
+              verificationStatus = 'pending';
+            }
+
+            const effectiveRole: UserRole =
+              verificationStatus === 'approved' && isClinicianRole(rawRole)
+                ? (rawRole as ClinicianRole)
+                : 'Patient';
+
+            const onboarded = Boolean(data.onboarded);
+
+            resolvedProfile = {
+              id: user.uid,
+              name: data.displayName || user.displayName || 'Hospi-Chain Member',
+              email: user.email || data.email || undefined,
+              role: effectiveRole,
+              requestedRole,
+              verificationStatus,
+              isSuperAdmin: false,
+              verifiedBy: data.verifiedBy ? String(data.verifiedBy) : undefined,
+              verifiedAt: data.verifiedAt?.toMillis ? data.verifiedAt.toMillis() : undefined,
+              rejectionReason: data.rejectionReason ? String(data.rejectionReason) : undefined,
+              walletAddress: data.walletAddress || walletAddress,
+              city,
+              country,
+              specialty: data.specialty || undefined,
+              facilityName: data.facilityName || undefined,
+              jurisdiction: [city, country].filter(Boolean).join(', ') || 'Global Care Network',
+              onboarded,
+              identityHash: data.identityHash || undefined,
+              avatarUrl: user.photoURL || undefined,
+            };
+            needsSetup = !onboarded;
+          }
+        }
+      } catch (err) {
+        console.warn('Firestore profile lookup fallback:', err);
+        needsSetup = false;
+      }
+
+      return { profile: resolvedProfile, needsSetup };
+    },
+    []
+  );
+
+  // Allow pending/rejected users to re-check their authorization status live
+  const refreshAccountStatus = useCallback(async () => {
+    if (!firebaseUser) return;
+    setIsRefreshingAccount(true);
+    try {
+      const { profile, needsSetup } = await resolveUserProfileFromFirestore(firebaseUser);
+      setCurrentUser(profile);
+      setNeedsOnboarding(needsSetup);
+      if (profile.isSuperAdmin) {
+        await fetchAdminDirectory();
+      }
+      if (profile.verificationStatus === 'approved' && isClinicianRole(profile.role)) {
+        addToast({
+          type: 'success',
+          title: 'Account Verified',
+          message: `Welcome, ${profile.name}. Your ${profile.role} workspace is now unlocked.`,
+        });
+      } else if (profile.verificationStatus === 'pending') {
+        addToast({
+          type: 'info',
+          title: 'Still Pending Verification',
+          message: 'An administrator has not approved your clinical account yet.',
+        });
+      }
+    } finally {
+      setIsRefreshingAccount(false);
+    }
+  }, [firebaseUser, resolveUserProfileFromFirestore, fetchAdminDirectory, addToast]);
+
   // Initialize Firebase connection, redirect-result completion, and real-user auth listener
   useEffect(() => {
     let active = true;
@@ -1217,81 +1547,25 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       if (user) {
         setAuthError(null);
-        const walletAddress = buildWalletFromUid(user.uid);
-        const isElevated = user.email === 'modricjesse@gmail.com';
-        let resolvedProfile: UserProfile = {
-          id: user.uid,
-          name: user.displayName || 'Hospi-Chain Member',
-          email: user.email || undefined,
-          role: isElevated ? 'Doctor' : 'Patient',
-          walletAddress,
-          city: '',
-          country: '',
-          jurisdiction: 'Global Care Network',
-          onboarded: false,
-          avatarUrl: user.photoURL || undefined,
-        };
-
-        try {
-          const userRef = doc(db, 'users', user.uid);
-          const existingSnap = await getDoc(userRef);
-
-          if (!existingSnap.exists()) {
-            await setDoc(userRef, {
-              uid: user.uid,
-              email: user.email || 'member@hospi-chain.org',
-              displayName: (user.displayName || 'Hospi-Chain Member').slice(0, 120),
-              role: 'Patient',
-              walletAddress: walletAddress.slice(0, 64),
-              onboarded: false,
-              createdAt: serverTimestamp(),
-            });
-            if (active) setNeedsOnboarding(true);
-          } else {
-            const data = existingSnap.data() as any;
-            const savedRole: UserRole =
-              data.role === 'Doctor' || data.role === 'Admin' || data.role === 'HealthOfficer'
-                ? data.role
-                : 'Patient';
-            const city = typeof data.city === 'string' ? data.city : '';
-            const country = typeof data.country === 'string' ? data.country : '';
-            const onboarded = Boolean(data.onboarded);
-
-            resolvedProfile = {
-              id: user.uid,
-              name: data.displayName || user.displayName || 'Hospi-Chain Member',
-              email: user.email || data.email || undefined,
-              role: savedRole,
-              walletAddress: data.walletAddress || walletAddress,
-              city,
-              country,
-              specialty: data.specialty || undefined,
-              facilityName: data.facilityName || undefined,
-              jurisdiction: [city, country].filter(Boolean).join(', ') || 'Global Care Network',
-              onboarded,
-              identityHash: data.identityHash || undefined,
-              avatarUrl: user.photoURL || undefined,
-            };
-
-            if (active) {
-              setNeedsOnboarding(!onboarded);
-            }
-          }
-        } catch (err) {
-          console.warn('Firestore profile lookup fallback:', err);
-          if (active) setNeedsOnboarding(false);
-        }
+        const { profile, needsSetup } = await resolveUserProfileFromFirestore(user);
 
         if (active) {
-          setCurrentUser(resolvedProfile);
+          setCurrentUser(profile);
+          setNeedsOnboarding(needsSetup);
           setIsAuthReady(true);
         }
 
+        await fetchVerifiedClinicians();
+        if (profile.isSuperAdmin) {
+          await fetchAdminDirectory();
+        }
         await hydrateRecordsFromServer(user);
       } else {
         setCachedGmailAccessToken(null);
         setCurrentUser(GUEST_PLACEHOLDER_USER);
         setNeedsOnboarding(false);
+        setRegisteredUsers([]);
+        setAdminRoster([]);
         setIsAuthReady(true);
       }
     });
@@ -1300,9 +1574,15 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       active = false;
       unsubscribe();
     };
-  }, [hydrateRecordsFromServer, addToast]);
+  }, [
+    hydrateRecordsFromServer,
+    resolveUserProfileFromFirestore,
+    fetchAdminDirectory,
+    fetchVerifiedClinicians,
+    addToast,
+  ]);
 
-  // Complete first-time real-user onboarding and anchor cryptographic identity on the blockchain
+  // Complete first-time real-user onboarding (Patients get instant access; Clinicians enter Pending Verification)
   const completeUserOnboarding = async (payload: OnboardingPayload): Promise<boolean> => {
     if (!firebaseUser) return false;
     setIsSavingOnboarding(true);
@@ -1314,11 +1594,16 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const cleanFacility = payload.facilityName?.trim() || '';
       const walletAddress = currentUser.walletAddress || buildWalletFromUid(firebaseUser.uid);
 
+      const isClinicianRequest = payload.requestedRole !== 'Patient';
+      const verificationStatus: VerificationStatus = isClinicianRequest ? 'pending' : 'approved';
+      // Zero self-promotion: non-admins ALWAYS store role='Patient' until Super Admin authorizes them
+      const assignedRole: UserRole = currentUser.isSuperAdmin ? 'Admin' : 'Patient';
+
       const identityHash = await computeSha256(
         JSON.stringify({
           uid: firebaseUser.uid,
           name: cleanName,
-          role: payload.role,
+          requestedRole: payload.requestedRole,
           city: cleanCity,
           country: cleanCountry,
           walletAddress,
@@ -1330,7 +1615,9 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const profileFields: Record<string, any> = {
         displayName: cleanName.slice(0, 120),
-        role: payload.role,
+        role: assignedRole,
+        requestedRole: payload.requestedRole,
+        verificationStatus: currentUser.isSuperAdmin ? 'approved' : verificationStatus,
         walletAddress: walletAddress.slice(0, 64),
         city: cleanCity.slice(0, 80),
         country: cleanCountry.slice(0, 80),
@@ -1358,7 +1645,10 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         id: firebaseUser.uid,
         name: cleanName,
         email: firebaseUser.email || undefined,
-        role: payload.role,
+        role: assignedRole,
+        requestedRole: payload.requestedRole,
+        verificationStatus: currentUser.isSuperAdmin ? 'approved' : verificationStatus,
+        isSuperAdmin: currentUser.isSuperAdmin,
         walletAddress,
         city: cleanCity,
         country: cleanCountry,
@@ -1373,13 +1663,17 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setCurrentUser(updatedUser);
       setNeedsOnboarding(false);
 
-      // Anchor identity registration directly onto the SHA-256 blockchain
       const sealed = await sealBlockchainBlock({
-        actionType: 'registerVerifiedIdentity',
-        summary: `Verified ${payload.role} profile anchored for ${cleanName} (${cleanCity}, ${cleanCountry})`,
+        actionType: isClinicianRequest
+          ? 'requestClinicianVerification'
+          : 'registerPatientIdentity',
+        summary: isClinicianRequest
+          ? `${cleanName} requested ${payload.requestedRole} authorization (pending admin review)`
+          : `Patient profile anchored for ${cleanName} (${cleanCity}, ${cleanCountry})`,
         args: {
           account: walletAddress,
-          role: payload.role,
+          requestedRole: payload.requestedRole,
+          status: verificationStatus,
           location: `${cleanCity}, ${cleanCountry}`,
           identityHash,
         },
@@ -1399,17 +1693,21 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           timestamp: Math.floor(Date.now() / 1000),
           payload: {
             account: walletAddress,
-            role: payload.role,
-            location: `${cleanCity}, ${cleanCountry}`,
+            requestedRole: payload.requestedRole,
+            status: verificationStatus,
           },
         },
         ...prev,
       ]);
 
       addToast({
-        type: 'success',
-        title: 'Identity Sealed on Hospi-Chain',
-        message: `Welcome, ${cleanName}. Your account is anchored in Block #${sealed.blockNumber}.`,
+        type: isClinicianRequest ? 'info' : 'success',
+        title: isClinicianRequest
+          ? 'Clinician Verification Requested'
+          : 'Welcome to Hospi-Chain',
+        message: isClinicianRequest
+          ? `Your ${payload.requestedRole} request is queued for Super Admin approval.`
+          : `Your patient account is ready and sealed in Block #${sealed.blockNumber}.`,
         txHash: sealed.txHash,
       });
       return true;
@@ -1423,6 +1721,258 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return false;
     } finally {
       setIsSavingOnboarding(false);
+    }
+  };
+
+  // Super Admin Action: Approve & Authorize a Doctor, Dentist, or Surgeon
+  const approveClinicianAccount = async (
+    targetUser: RegisteredUserRecord,
+    assignedRole: ClinicianRole
+  ): Promise<boolean> => {
+    if (!currentUser.isSuperAdmin || !firebaseUser) return false;
+    try {
+      const adminActor = (firebaseUser.email || currentUser.name).slice(0, 128);
+      await updateDoc(doc(db, 'users', targetUser.uid), {
+        role: assignedRole,
+        requestedRole: assignedRole,
+        verificationStatus: 'approved',
+        verifiedBy: adminActor,
+        verifiedAt: serverTimestamp(),
+        rejectionReason: '',
+        onboarded: true,
+        updatedAt: serverTimestamp(),
+      });
+
+      await setDoc(doc(db, 'clinicianDirectory', targetUser.uid), {
+        clinicianUid: targetUser.uid,
+        displayName: targetUser.displayName.slice(0, 120),
+        role: assignedRole,
+        ...(targetUser.specialty ? { specialty: targetUser.specialty.slice(0, 120) } : {}),
+        ...(targetUser.facilityName ? { facilityName: targetUser.facilityName.slice(0, 160) } : {}),
+        ...(targetUser.city ? { city: targetUser.city.slice(0, 80) } : {}),
+        ...(targetUser.country ? { country: targetUser.country.slice(0, 80) } : {}),
+        active: true,
+        updatedAt: serverTimestamp(),
+      });
+
+      const sealed = await sealBlockchainBlock({
+        actionType: 'authorizeClinicianRole',
+        summary: `Super Admin verified ${targetUser.displayName} as ${assignedRole}`,
+        args: {
+          clinicianUid: targetUser.uid,
+          assignedRole,
+          approvedBy: adminActor,
+        },
+      });
+
+      await Promise.all([fetchAdminDirectory(), fetchVerifiedClinicians()]);
+      addToast({
+        type: 'success',
+        title: `${assignedRole} Authorized`,
+        message: `${targetUser.displayName} can now access the clinical workspace (Block #${sealed.blockNumber}).`,
+        txHash: sealed.txHash,
+      });
+      return true;
+    } catch (err) {
+      console.error('Failed to authorize clinician:', err);
+      addToast({
+        type: 'error',
+        title: 'Authorization Failed',
+        message: 'Could not update clinician verification status in Firestore.',
+      });
+      return false;
+    }
+  };
+
+  // Super Admin Action: Reject a Clinician Verification Request
+  const rejectClinicianAccount = async (
+    targetUser: RegisteredUserRecord,
+    reason: string
+  ): Promise<boolean> => {
+    if (!currentUser.isSuperAdmin || !firebaseUser) return false;
+    try {
+      const adminActor = (firebaseUser.email || currentUser.name).slice(0, 128);
+      const cleanReason =
+        reason.trim().slice(0, 300) ||
+        'Credentials could not be verified by hospital administration.';
+      await updateDoc(doc(db, 'users', targetUser.uid), {
+        role: 'Patient',
+        requestedRole: targetUser.requestedRole || 'Doctor',
+        verificationStatus: 'rejected',
+        verifiedBy: adminActor,
+        rejectionReason: cleanReason,
+        updatedAt: serverTimestamp(),
+      });
+
+      await deleteDoc(doc(db, 'clinicianDirectory', targetUser.uid)).catch(() => {});
+
+      const sealed = await sealBlockchainBlock({
+        actionType: 'rejectClinicianRequest',
+        summary: `Super Admin declined clinician verification for ${targetUser.displayName}`,
+        args: { targetUid: targetUser.uid, reviewedBy: adminActor },
+      });
+
+      await Promise.all([fetchAdminDirectory(), fetchVerifiedClinicians()]);
+      addToast({
+        type: 'warning',
+        title: 'Verification Declined',
+        message: `${targetUser.displayName}'s request was marked as not verified (Block #${sealed.blockNumber}).`,
+        txHash: sealed.txHash,
+      });
+      return true;
+    } catch (err) {
+      console.error('Failed to reject clinician:', err);
+      addToast({
+        type: 'error',
+        title: 'Action Failed',
+        message: 'Could not reject clinician verification request.',
+      });
+      return false;
+    }
+  };
+
+  // Super Admin Action: Change or Revoke a User's Active Role
+  const updateUserRoleAsAdmin = async (
+    targetUser: RegisteredUserRecord,
+    newRole: 'Patient' | ClinicianRole
+  ): Promise<boolean> => {
+    if (!currentUser.isSuperAdmin || !firebaseUser) return false;
+    if (newRole !== 'Patient') {
+      return approveClinicianAccount(targetUser, newRole);
+    }
+    try {
+      const adminActor = (firebaseUser.email || currentUser.name).slice(0, 128);
+      await updateDoc(doc(db, 'users', targetUser.uid), {
+        role: 'Patient',
+        requestedRole: 'Patient',
+        verificationStatus: 'approved',
+        verifiedBy: adminActor,
+        rejectionReason: '',
+        updatedAt: serverTimestamp(),
+      });
+
+      await deleteDoc(doc(db, 'clinicianDirectory', targetUser.uid)).catch(() => {});
+
+      const sealed = await sealBlockchainBlock({
+        actionType: 'setRoleToPatient',
+        summary: `Super Admin set ${targetUser.displayName} to standard Patient access`,
+        args: { targetUid: targetUser.uid, role: 'Patient', updatedBy: adminActor },
+      });
+
+      await Promise.all([fetchAdminDirectory(), fetchVerifiedClinicians()]);
+      addToast({
+        type: 'info',
+        title: 'Role Updated to Patient',
+        message: `${targetUser.displayName} now has standard Patient access (Block #${sealed.blockNumber}).`,
+        txHash: sealed.txHash,
+      });
+      return true;
+    } catch (err) {
+      console.error('Failed to update user role:', err);
+      addToast({
+        type: 'error',
+        title: 'Role Update Failed',
+        message: 'Could not update user role in Firestore.',
+      });
+      return false;
+    }
+  };
+
+  // Super Admin Action: Grant Super Admin Privileges
+  const grantSuperAdmin = async (targetUser: RegisteredUserRecord): Promise<boolean> => {
+    if (!currentUser.isSuperAdmin || !firebaseUser) return false;
+    try {
+      const adminActor = (firebaseUser.email || currentUser.name).slice(0, 128);
+      await setDoc(doc(db, 'admins', targetUser.uid), {
+        uid: targetUser.uid,
+        email: (targetUser.email || 'admin@hospi-chain.org').slice(0, 254),
+        displayName: targetUser.displayName.slice(0, 120),
+        grantedBy: adminActor,
+        createdAt: serverTimestamp(),
+      });
+
+      await updateDoc(doc(db, 'users', targetUser.uid), {
+        role: 'Admin',
+        requestedRole: targetUser.requestedRole || 'Patient',
+        verificationStatus: 'approved',
+        verifiedBy: adminActor,
+        verifiedAt: serverTimestamp(),
+        onboarded: true,
+        updatedAt: serverTimestamp(),
+      });
+
+      const sealed = await sealBlockchainBlock({
+        actionType: 'grantSuperAdmin',
+        summary: `Super Admin privileges granted to ${targetUser.displayName}`,
+        args: { targetUid: targetUser.uid, grantedBy: adminActor },
+      });
+
+      await fetchAdminDirectory();
+      addToast({
+        type: 'success',
+        title: 'Super Admin Added',
+        message: `${targetUser.displayName} now has Super Admin verification authority (Block #${sealed.blockNumber}).`,
+        txHash: sealed.txHash,
+      });
+      return true;
+    } catch (err) {
+      console.error('Failed to grant Super Admin:', err);
+      addToast({
+        type: 'error',
+        title: 'Could Not Add Super Admin',
+        message: 'Check Firestore permissions and try again.',
+      });
+      return false;
+    }
+  };
+
+  // Super Admin Action: Revoke Co-Admin Privileges
+  const revokeSuperAdmin = async (targetUser: RegisteredUserRecord): Promise<boolean> => {
+    if (!currentUser.isSuperAdmin || !firebaseUser) return false;
+    if (
+      targetUser.uid === firebaseUser.uid ||
+      targetUser.email.toLowerCase() === PRIMARY_SUPER_ADMIN_EMAIL
+    ) {
+      addToast({
+        type: 'warning',
+        title: 'Protected Owner Account',
+        message: 'The primary Super Admin account cannot be revoked here.',
+      });
+      return false;
+    }
+    try {
+      const adminActor = (firebaseUser.email || currentUser.name).slice(0, 128);
+      await deleteDoc(doc(db, 'admins', targetUser.uid));
+      await updateDoc(doc(db, 'users', targetUser.uid), {
+        role: 'Patient',
+        requestedRole: 'Patient',
+        verificationStatus: 'approved',
+        verifiedBy: adminActor,
+        updatedAt: serverTimestamp(),
+      });
+
+      const sealed = await sealBlockchainBlock({
+        actionType: 'revokeSuperAdmin',
+        summary: `Super Admin privileges revoked for ${targetUser.displayName}`,
+        args: { targetUid: targetUser.uid, revokedBy: adminActor },
+      });
+
+      await fetchAdminDirectory();
+      addToast({
+        type: 'info',
+        title: 'Super Admin Revoked',
+        message: `${targetUser.displayName} was returned to Patient access (Block #${sealed.blockNumber}).`,
+        txHash: sealed.txHash,
+      });
+      return true;
+    } catch (err) {
+      console.error('Failed to revoke Super Admin:', err);
+      addToast({
+        type: 'error',
+        title: 'Revoke Failed',
+        message: 'Could not revoke Super Admin role.',
+      });
+      return false;
     }
   };
 
@@ -2414,6 +2964,18 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         needsOnboarding,
         isSavingOnboarding,
         completeUserOnboarding,
+        refreshAccountStatus,
+        isRefreshingAccount,
+        registeredUsers,
+        adminRoster,
+        verifiedClinicians,
+        isLoadingAdminData,
+        fetchAdminDirectory,
+        approveClinicianAccount,
+        rejectClinicianAccount,
+        updateUserRoleAsAdmin,
+        grantSuperAdmin,
+        revokeSuperAdmin,
         firebaseUser,
         isAuthReady,
         signInWithGoogle,

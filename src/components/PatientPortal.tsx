@@ -20,6 +20,7 @@ import {
   AlertTriangle,
   Calendar,
   FileUp,
+  Lock,
 } from 'lucide-react';
 
 interface PatientPortalProps {
@@ -88,12 +89,13 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ onLaunchCall }) =>
     intakes,
     onChainRecords,
     prescriptions,
+    blocks,
     submitSymptomIntake,
     dispensePrescription,
     acceptTriageCase,
   } = useHospital();
 
-  const [subTab, setSubTab] = useState<'intake' | 'pass' | 'prescriptions' | 'history'>('intake');
+  const [subTab, setSubTab] = useState<'intake' | 'pass' | 'prescriptions' | 'history' | 'receipts'>('intake');
 
   // Intake form state
   const [category, setCategory] = useState<SymptomCategory>('Respiratory');
@@ -125,16 +127,21 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ onLaunchCall }) =>
       ? 'Moderate'
       : 'Low';
 
+  const canSeeAll = currentUser.isSuperAdmin;
   const patientRecords = onChainRecords.filter(
-    (r) => r.patient === currentUser.walletAddress || currentUser.role !== 'Patient'
+    (r) => canSeeAll || r.patient === currentUser.walletAddress
   );
-  const latestRecord = patientRecords[0] || onChainRecords[0];
+  const latestRecord = patientRecords[0];
   const patientPrescriptions = prescriptions.filter(
-    (rx) => rx.patientAddress === currentUser.walletAddress || currentUser.role !== 'Patient'
+    (rx) => canSeeAll || rx.patientAddress === currentUser.walletAddress
   );
   const patientIntakes = intakes.filter(
-    (i) => i.patientAddress === currentUser.walletAddress || currentUser.role !== 'Patient'
+    (i) => canSeeAll || i.patientId === currentUser.id || i.patientAddress === currentUser.walletAddress
   );
+  const mySealedBlocks = blocks
+    .filter((b) => canSeeAll || b.validatorUid === currentUser.id || b.miner === currentUser.walletAddress)
+    .slice()
+    .reverse();
 
   const handleSubmitIntake = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -210,10 +217,11 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ onLaunchCall }) =>
       <div className="flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-3 overflow-x-auto">
         {(
           [
-            { id: 'intake', label: 'Symptom Intake', icon: Thermometer },
+            { id: 'intake', label: 'Symptom Check-In', icon: Thermometer },
             { id: 'pass', label: 'Clearance Pass', icon: ShieldCheck },
-            { id: 'prescriptions', label: `Prescriptions (${patientPrescriptions.length})`, icon: Pill },
-            { id: 'history', label: `Submissions (${patientIntakes.length})`, icon: FileText },
+            { id: 'prescriptions', label: `My Prescriptions (${patientPrescriptions.length})`, icon: Pill },
+            { id: 'history', label: `My Check-Ins (${patientIntakes.length})`, icon: FileText },
+            { id: 'receipts', label: `Sealed Receipts (${mySealedBlocks.length})`, icon: Lock },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -461,174 +469,255 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ onLaunchCall }) =>
       )}
 
       {/* Tab 2: Verifiable Health & Quarantine Clearance Pass */}
-      {subTab === 'pass' && latestRecord && (
-        <Card className="max-w-3xl">
-          <CardHeader className="border-b border-slate-100 dark:border-slate-800/80">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <CardTitle>Verified Clinical Clearance & Isolation Pass</CardTitle>
-                <CardDescription>
-                  Cryptographically sealed consultation credential issued by attending physician
-                </CardDescription>
-              </div>
-              <Badge variant={latestRecord.quarantineEnforced ? 'warning' : 'verified'}>
-                {latestRecord.quarantineEnforced ? 'Active Isolation Order' : 'Cleared'}
-              </Badge>
-            </div>
-          </CardHeader>
-          <CardContent className="pt-6">
-            <div className="flex flex-col sm:flex-row gap-6 items-start">
-              <VerificationMatrixSvg seed={latestRecord.txHash} />
-              <div className="flex-1 space-y-4 min-w-0">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">Patient</div>
-                    <div className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                      {currentUser.name}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">ICD-11 Classification</div>
-                    <div className="font-mono font-semibold text-slate-900 dark:text-white mt-0.5">
-                      {latestRecord.icd11Code} · {latestRecord.pathogenRef}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">Attending Physician</div>
-                    <div className="font-mono text-xs text-slate-700 dark:text-slate-300 mt-0.5">
-                      {formatAddress(latestRecord.doctor)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">Release Eligibility</div>
-                    <div className="font-medium text-slate-900 dark:text-white mt-0.5 flex items-center gap-1.5">
-                      <Calendar className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
-                      <span>
-                        {latestRecord.quarantineExpiration > 0
-                          ? new Date(latestRecord.quarantineExpiration * 1000).toLocaleDateString()
-                          : 'No restriction'}
-                      </span>
-                    </div>
-                  </div>
+      {subTab === 'pass' && (
+        latestRecord ? (
+          <Card className="max-w-3xl">
+            <CardHeader className="border-b border-slate-100 dark:border-slate-800/80">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle>Verified Clinical Clearance &amp; Isolation Pass</CardTitle>
+                  <CardDescription>
+                    Tamper-proof consultation credential issued by your verified physician
+                  </CardDescription>
                 </div>
+                <Badge variant={latestRecord.quarantineEnforced ? 'warning' : 'verified'}>
+                  {latestRecord.quarantineEnforced ? 'Active Isolation Order' : 'Cleared'}
+                </Badge>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-6">
+              <div className="flex flex-col sm:flex-row gap-6 items-start">
+                <VerificationMatrixSvg seed={latestRecord.txHash} />
+                <div className="flex-1 space-y-4 min-w-0">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                    <div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">Patient</div>
+                      <div className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                        {currentUser.name}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">ICD-11 Classification</div>
+                      <div className="font-mono font-semibold text-slate-900 dark:text-white mt-0.5">
+                        {latestRecord.icd11Code} · {latestRecord.pathogenRef}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">Attending Physician</div>
+                      <div className="font-mono text-xs text-slate-700 dark:text-slate-300 mt-0.5">
+                        {formatAddress(latestRecord.doctor)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">Release Eligibility</div>
+                      <div className="font-medium text-slate-900 dark:text-white mt-0.5 flex items-center gap-1.5">
+                        <Calendar className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+                        <span>
+                          {latestRecord.quarantineExpiration > 0
+                            ? new Date(latestRecord.quarantineExpiration * 1000).toLocaleDateString()
+                            : 'No restriction'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
 
-                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono">
-                  <span>Record Digest: {formatTxHash(latestRecord.ipfsClinicalHash)}</span>
-                  <span>Ledger Entry #{latestRecord.blockNumber}</span>
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono">
+                    <span>Record Seal: {formatTxHash(latestRecord.ipfsClinicalHash)}</span>
+                    <span>Ledger Entry #{latestRecord.blockNumber}</span>
+                  </div>
                 </div>
               </div>
-            </div>
-          </CardContent>
-        </Card>
+            </CardContent>
+          </Card>
+        ) : (
+          <Card className="max-w-2xl">
+            <CardContent className="p-8 text-center space-y-2">
+              <ShieldCheck className="h-8 w-8 text-teal-600 mx-auto" />
+              <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                No Clearance Pass Issued Yet
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
+                Your clearance pass will appear here automatically after a verified Hospi-Chain doctor completes your consultation. Only your own personal records are shown here.
+              </p>
+            </CardContent>
+          </Card>
+        )
       )}
 
       {/* Tab 3: Prescriptions */}
       {subTab === 'prescriptions' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {patientPrescriptions.map((rx) => (
-            <Card key={rx.id}>
-              <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800/80">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <CardTitle className="text-base">{rx.medicationName}</CardTitle>
-                    <CardDescription className="mt-0.5">
-                      Prescribed by {rx.doctorName} · {rx.durationDays} days
-                    </CardDescription>
+        patientPrescriptions.length === 0 ? (
+          <Card className="max-w-2xl">
+            <CardContent className="p-8 text-center space-y-2">
+              <Pill className="h-8 w-8 text-teal-600 mx-auto" />
+              <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                No Prescriptions on File Yet
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
+                When a verified doctor issues you a prescription, it is sealed on Hospi-Chain and appears right here for pharmacy pickup.
+              </p>
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {patientPrescriptions.map((rx) => (
+              <Card key={rx.id}>
+                <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800/80">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <CardTitle className="text-base">{rx.medicationName}</CardTitle>
+                      <CardDescription className="mt-0.5">
+                        Prescribed by {rx.doctorName} · {rx.durationDays} days
+                      </CardDescription>
+                    </div>
+                    <Badge variant={rx.dispensed ? 'verified' : 'warning'}>
+                      {rx.dispensed ? 'Dispensed' : 'Ready for Pharmacy'}
+                    </Badge>
                   </div>
-                  <Badge variant={rx.dispensed ? 'verified' : 'warning'}>
-                    {rx.dispensed ? 'Dispensed' : 'Ready for Pharmacy'}
-                  </Badge>
-                </div>
-              </CardHeader>
-              <CardContent className="pt-4 space-y-4">
-                <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                  {rx.dosageSchedule}
-                </p>
-                <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                  <span className="font-mono text-slate-500 dark:text-slate-400">
-                    Rx {formatTxHash(rx.verificationHash)}
-                  </span>
-                  {!rx.dispensed ? (
-                    <Button
-                      variant="primary"
-                      size="compact"
-                      onClick={() => dispensePrescription(rx.id)}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      <span>Confirm Dispense</span>
-                    </Button>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Fulfilled
+                </CardHeader>
+                <CardContent className="pt-4 space-y-4">
+                  <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                    {rx.dosageSchedule}
+                  </p>
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                    <span className="font-mono text-slate-500 dark:text-slate-400">
+                      Rx {formatTxHash(rx.verificationHash)}
                     </span>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
+                    {!rx.dispensed ? (
+                      <Button
+                        variant="primary"
+                        size="compact"
+                        onClick={() => dispensePrescription(rx.id)}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>Confirm Dispense</span>
+                      </Button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Fulfilled
+                      </span>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )
       )}
 
       {/* Tab 4: Submission History */}
       {subTab === 'history' && (
         <Card className="overflow-hidden">
           <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800/80">
-            <CardTitle>Submitted Clinical Intakes</CardTitle>
-            <CardDescription>Complete log of symptom screenings and triage status</CardDescription>
+            <CardTitle>My Submitted Symptom Check-Ins</CardTitle>
+            <CardDescription>Private log of your symptom assessments and triage status</CardDescription>
           </CardHeader>
           <CardContent className="p-0">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 text-xs font-medium text-slate-500 dark:text-slate-400">
-                    <th className="py-3 px-4">Patient</th>
-                    <th className="py-3 px-4">Category</th>
-                    <th className="py-3 px-4 text-right">Temp</th>
-                    <th className="py-3 px-4">Priority</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Submitted</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {patientIntakes.map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-3 px-4 font-medium text-slate-900 dark:text-slate-100">
-                        {item.patientName}
-                      </td>
-                      <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
-                        {item.category}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                        {item.temperature.toFixed(1)} °C
-                      </td>
-                      <td className="py-3 px-4">
-                        <Badge
-                          variant={
-                            item.severity === 'Critical'
-                              ? 'destructive'
-                              : item.severity === 'High'
-                              ? 'warning'
-                              : 'secondary'
-                          }
-                        >
-                          {item.severity}
-                        </Badge>
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">
-                        {item.status.replace('_', ' ')}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono text-xs text-slate-500 dark:text-slate-400">
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3 w-3" />
-                          {new Date(item.submittedAt).toLocaleDateString()}
-                        </span>
-                      </td>
+            {patientIntakes.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                You have not submitted any symptom check-ins yet. Use the Symptom Check-In tab above to start one.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 text-xs font-medium text-slate-500 dark:text-slate-400">
+                      <th className="py-3 px-4">Patient</th>
+                      <th className="py-3 px-4">Category</th>
+                      <th className="py-3 px-4 text-right">Temp</th>
+                      <th className="py-3 px-4">Priority</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4 text-right">Submitted</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {patientIntakes.map((item) => (
+                      <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                        <td className="py-3 px-4 font-medium text-slate-900 dark:text-slate-100">
+                          {item.patientName}
+                        </td>
+                        <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
+                          {item.category}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                          {item.temperature.toFixed(1)} °C
+                        </td>
+                        <td className="py-3 px-4">
+                          <Badge
+                            variant={
+                              item.severity === 'Critical'
+                                ? 'destructive'
+                                : item.severity === 'High'
+                                ? 'warning'
+                                : 'secondary'
+                            }
+                          >
+                            {item.severity}
+                          </Badge>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">
+                          {item.status.replace('_', ' ')}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-xs text-slate-500 dark:text-slate-400">
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-3 w-3" />
+                            {new Date(item.submittedAt).toLocaleDateString()}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Tab 5: Personal Tamper-Proof Blockchain Receipts */}
+      {subTab === 'receipts' && (
+        <Card className="overflow-hidden">
+          <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800/80">
+            <CardTitle>My Tamper-Proof Blockchain Receipts</CardTitle>
+            <CardDescription>
+              Every record you submit is permanently sealed so nobody can secretly alter your medical history
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="p-0">
+            {mySealedBlocks.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                Your personal blockchain receipts will appear here as soon as you submit a symptom check-in or receive a prescription.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {mySealedBlocks.map((blk) => {
+                  const tx = blk.transactions[0];
+                  return (
+                    <div
+                      key={`${blk.blockNumber}-${tx?.txHash || blk.timestamp}`}
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                          <span className="font-mono text-teal-700 dark:text-teal-400">
+                            Record #{blk.blockNumber}
+                          </span>
+                          <span>·</span>
+                          <span>{tx?.functionName || 'Verified Record'}</span>
+                        </div>
+                        <div className="text-slate-500 dark:text-slate-400 font-mono truncate">
+                          Seal: {formatTxHash(blk.blockHash || tx?.txHash || '')}
+                        </div>
+                      </div>
+                      <span className="font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                        {new Date(blk.timestamp * 1000).toLocaleString()}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

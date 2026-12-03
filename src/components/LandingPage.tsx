@@ -1,14 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { useHospital } from '../context/HospitalContext';
 import { HospiChainLogo } from './HospiChainLogo';
-import { formatTxHash } from '../utils/crypto';
 import {
   ShieldCheck,
   Globe,
   Stethoscope,
   RefreshCw,
   ArrowRight,
-  Blocks,
+  Lock,
   AlertCircle,
   Copy,
   Check,
@@ -26,27 +25,27 @@ import healingGarden from '../assets/images/healing_garden_courtyard_17961582862
 const SHOWCASE_SLIDES = [
   {
     src: atriumHero,
-    caption: 'Sunlit International Care Pavilion',
-    location: 'Connected Across 6 Continents',
-    detail: '24/7 physician consultations, worldwide hospital routing, and immutable patient charts.',
+    caption: 'Global Online Hospital',
+    location: 'Open Worldwide · 24/7 Care',
+    detail: 'Visit a doctor from home, check your prescriptions, and find care anywhere in the world.',
   },
   {
     src: doctorCare,
-    caption: 'Human-First Attending Physicians',
-    location: 'Direct Voice & Video Consultations',
-    detail: 'Real-time clinical conversations, triage guidance, and verified digital prescriptions.',
+    caption: 'Admin-Verified Medical Professionals',
+    location: 'Doctors, Dentists & Surgeons',
+    detail: 'Every clinician is checked and approved by an administrator before entering clinical rooms.',
   },
   {
     src: diagnosticSuite,
-    caption: 'Precision Laboratory & Diagnostics',
-    location: 'Cryptographically Sealed Lab Results',
-    detail: 'Every test order, verified diagnosis, and prescription is anchored with SHA-256 proofs.',
+    caption: 'Tamper-Proof Medical Records',
+    location: 'Protected by Blockchain',
+    detail: 'Lab results, diagnoses, and prescriptions are sealed permanently so nobody can fake or alter them.',
   },
   {
     src: healingGarden,
-    caption: 'Restorative Patient Experience',
-    location: 'Waiting Lounge & Guided Wellness Hub',
-    detail: 'Calm recovery guides, breathing studios, and virtual tours while your doctor reviews your chart.',
+    caption: 'Calm Patient Waiting Room',
+    location: 'Guided Care While You Wait',
+    detail: 'Prepare for your visit with clear checklists, breathing exercises, and verified doctors on duty.',
   },
 ];
 
@@ -105,7 +104,7 @@ export const LandingPage: React.FC = () => {
           );
         })}
         {/* Warm Editorial Contrast Scrim for Crisp Typography */}
-        <div className="absolute inset-0 bg-gradient-to-r from-slate-950/88 via-slate-950/65 to-teal-950/55" />
+        <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/70 to-teal-950/55" />
         <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-transparent to-slate-950/45" />
       </div>
 
@@ -117,66 +116,58 @@ export const LandingPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Live Blockchain Heartbeat Readout */}
-        <div className="hidden md:flex items-center gap-4 text-xs text-slate-200 bg-slate-900/65 backdrop-blur-md border border-white/15 rounded-xl px-4 py-2">
+        {/* Plain-English Record Ledger Status */}
+        <div className="hidden md:flex items-center gap-3 text-xs text-slate-200 bg-slate-900/65 backdrop-blur-md border border-white/15 rounded-xl px-4 py-2">
           <span className="inline-flex items-center gap-1.5 font-medium text-emerald-300">
-            <Blocks className="h-3.5 w-3.5" />
-            <span>SHA-256 Ledger Active</span>
+            <Lock className="h-3.5 w-3.5" />
+            <span>Tamper-Proof Health Ledger</span>
           </span>
           <span className="text-white/25">|</span>
           <span className="font-mono tabular-nums text-slate-100">
-            Height #{latestBlock?.blockNumber ?? 0}
+            {latestBlock?.blockNumber ?? 0} Sealed Records
           </span>
-          {latestBlock?.blockHash && (
-            <>
-              <span className="text-white/25">|</span>
-              <span className="font-mono text-slate-300">
-                {formatTxHash(latestBlock.blockHash)}
-              </span>
-            </>
-          )}
         </div>
       </header>
 
       {/* Main Split Editorial Hero + Floating Sign-In Card */}
       <main className="relative z-20 flex-1 w-full max-w-[1360px] mx-auto px-5 sm:px-8 py-8 lg:py-12 flex items-center">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center w-full">
-          {/* Left Column: Welcome to Hospi-Chain Storytelling */}
+          {/* Left Column: Clear 5-Word Headline & Plain-Language Pitch */}
           <div className="lg:col-span-7 space-y-6">
-            <div className="space-y-3">
-              <p className="text-xs sm:text-sm font-semibold uppercase tracking-[0.2em] text-amber-300">
-                Global Online Hospital &amp; Verified Health Ledger
+            <div className="space-y-4">
+              <p className="text-xs sm:text-sm font-semibold uppercase tracking-[0.18em] text-amber-300">
+                Welcome to Hospi-Chain
               </p>
               <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-white leading-[1.08]">
-                Welcome to{' '}
-                <span className="text-teal-300">Hospi-Chain</span>
+                Online Hospital.{' '}
+                <span className="text-teal-300">Records You Trust.</span>
               </h1>
-              <p className="text-base sm:text-lg text-slate-200 max-w-2xl leading-relaxed">
-                Care without borders, backed by cryptographic trust. Connect with attending physicians worldwide, locate hospitals anywhere on Earth, and keep every diagnosis, lab result, and prescription sealed on an immutable SHA-256 blockchain.
+              <p className="text-base sm:text-lg text-slate-100 max-w-2xl leading-relaxed">
+                See real verified doctors online and find hospitals anywhere in the world. Blockchain locks every prescription, lab result, and visit note so nobody can fake or secretly change your medical history.
               </p>
             </div>
 
-            {/* Three Grounded Value Pillars */}
+            {/* Three Plain-English Value Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 max-w-2xl">
               <div className="rounded-xl bg-white/10 backdrop-blur-md border border-white/15 p-4 space-y-1.5">
-                <Globe className="h-5 w-5 text-teal-300" />
-                <h2 className="text-sm font-semibold text-white">Worldwide Care</h2>
+                <Stethoscope className="h-5 w-5 text-emerald-300" />
+                <h2 className="text-sm font-semibold text-white">Real Verified Doctors</h2>
                 <p className="text-xs text-slate-200/90 leading-relaxed">
-                  Real-time global hospital locator, live clinical consults, and borderless referrals.
+                  Every doctor, dentist, and surgeon is approved by an administrator before seeing patients.
                 </p>
               </div>
               <div className="rounded-xl bg-white/10 backdrop-blur-md border border-white/15 p-4 space-y-1.5">
                 <ShieldCheck className="h-5 w-5 text-amber-300" />
-                <h2 className="text-sm font-semibold text-white">Blockchain Core</h2>
+                <h2 className="text-sm font-semibold text-white">Records Nobody Can Alter</h2>
                 <p className="text-xs text-slate-200/90 leading-relaxed">
-                  Every intake, lab order, bed transfer, and prescription is hash-chained and tamper-evident.
+                  Blockchain seals your prescriptions and visit notes permanently so they stay accurate and yours.
                 </p>
               </div>
               <div className="rounded-xl bg-white/10 backdrop-blur-md border border-white/15 p-4 space-y-1.5">
-                <Stethoscope className="h-5 w-5 text-emerald-300" />
-                <h2 className="text-sm font-semibold text-white">Verified Members</h2>
+                <Globe className="h-5 w-5 text-teal-300" />
+                <h2 className="text-sm font-semibold text-white">Care From Anywhere</h2>
                 <p className="text-xs text-slate-200/90 leading-relaxed">
-                  Real Google-authenticated patients and licensed clinicians with zero simulated profiles.
+                  Enter the waiting room, consult a doctor by chat or voice, or locate hospitals worldwide.
                 </p>
               </div>
             </div>
@@ -229,13 +220,13 @@ export const LandingPage: React.FC = () => {
               <div className="space-y-2">
                 <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-700">
                   <ShieldCheck className="h-4 w-4 text-teal-600" />
-                  <span>Verified Hospital Access</span>
+                  <span>Safe &amp; Verified Access</span>
                 </div>
                 <h2 className="text-2xl font-bold tracking-tight text-slate-900">
-                  Sign in to enter the hospital
+                  Sign in to enter Hospi-Chain
                 </h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Authenticate with your real Google account to access consultations, global hospital maps, pharmacy dispensing, and your personal blockchain health vault.
+                  Use your Google account to enter. Patients get instant access to the Waiting Room and Doctors, while medical professionals are verified by an administrator first.
                 </p>
               </div>
 
@@ -281,11 +272,11 @@ export const LandingPage: React.FC = () => {
                   disabled={isSigningIn}
                   className="w-full h-10 px-4 rounded-xl border border-slate-200 hover:border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium text-xs transition-colors cursor-pointer disabled:opacity-60"
                 >
-                  Having popup trouble? Use Full-Page Google Redirect
+                  Popup blocked? Use Full-Page Google Sign-In
                 </button>
               </div>
 
-              {/* Compact Inline Auth Notice Box (small, clean, non-intrusive) */}
+              {/* Compact Inline Auth Notice Box */}
               {authError && (
                 <div
                   role="alert"
@@ -338,14 +329,15 @@ export const LandingPage: React.FC = () => {
                 </div>
               )}
 
-              {/* What happens after sign-in */}
-              <div className="pt-4 border-t border-slate-100 space-y-2.5 text-xs text-slate-600">
+              {/* How roles work in plain English */}
+              <div className="pt-4 border-t border-slate-100 space-y-2 text-xs text-slate-600">
                 <div className="flex items-center justify-between">
-                  <span className="font-medium text-slate-800">First-time visit?</span>
-                  <span className="text-teal-700 font-medium">30-second profile setup</span>
+                  <span className="font-semibold text-slate-800">How access works</span>
+                  <span className="text-teal-700 font-medium">Role-protected</span>
                 </div>
                 <p className="leading-relaxed">
-                  Choose whether you are joining as a <strong className="text-slate-800">Patient</strong> or a <strong className="text-slate-800">Doctor / Clinician</strong>, set your city and country, and your cryptographic identity is sealed immediately onto the ledger.
+                  <strong className="text-slate-800">Patients</strong> enter immediately to see available doctors and view only their own records.{' '}
+                  <strong className="text-slate-800">Doctors, Dentists &amp; Surgeons</strong> are verified by the hospital administrator before gaining clinical access.
                 </p>
               </div>
             </div>
@@ -355,8 +347,8 @@ export const LandingPage: React.FC = () => {
 
       {/* Quiet Editorial Footer */}
       <footer className="relative z-20 w-full max-w-[1360px] mx-auto px-5 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300/80">
-        <span>Hospi-Chain Global Online Hospital Network</span>
-        <span className="font-mono">SHA-256 Tamper-Evident Clinical Ledger</span>
+        <span>Hospi-Chain Online Hospital</span>
+        <span>Verified Clinicians · Blockchain-Protected Health Records</span>
       </footer>
     </div>
   );

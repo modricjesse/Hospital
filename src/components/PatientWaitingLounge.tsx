@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { useHospital } from '../context/HospitalContext';
-import type { WorkspaceTab } from './Navbar';
+import type { WorkspaceTab } from '../types/hospital';
+import { HospitalGallery } from './HospitalGallery';
+import { HealthMediaHub } from './HealthMediaHub';
 import {
   CheckSquare,
   Square,
   MessageSquareText,
-  AudioLines,
+  FileText,
   Camera,
   Film,
   BookOpen,
@@ -15,6 +17,8 @@ import {
   HeartHandshake,
   ChevronDown,
   ChevronUp,
+  Stethoscope,
+  MapPin,
 } from 'lucide-react';
 
 import pediatricLounge from '../assets/images/pediatric_family_lounge_1796158288467.jpg';
@@ -39,11 +43,11 @@ const PRE_VISIT_ITEMS = [
   {
     id: 'prep-allergy',
     label: 'Known drug or food allergies reviewed',
-    hint: 'Ensures safe e-prescription checks at our Global E-Pharmacy Desk.',
+    hint: 'Ensures safe e-prescription checks with our medical team.',
   },
   {
     id: 'prep-questions',
-    label: 'Top 2 questions you want to ask the attending doctor',
+    label: 'Top 2 questions you want to ask the doctor',
     hint: 'Writing them down keeps consultations focused and reassuring.',
   },
 ];
@@ -80,15 +84,16 @@ const CARE_GUIDES = [
     image: healingGarden,
     summary: 'Gentle grounding practices to settle your heart rate before stepping into a consultation.',
     tips: [
-      'Try three slow cycles of 4-7-8 breathing in our Wellness Media Hub to relax your nervous system.',
-      'Remember that every consultation note and prescription is private and cryptographically protected.',
+      'Try three slow cycles of 4-7-8 breathing in our Wellness Studio right inside this Waiting Room.',
+      'Every prescription and visit note is sealed on Hospi-Chain so nobody can alter your history.',
       'Feel free to ask your doctor to repeat or clarify any medical term in plain everyday language.',
     ],
   },
 ];
 
 export const PatientWaitingLounge: React.FC<PatientWaitingLoungeProps> = ({ onNavigateTab }) => {
-  const { currentUser, intakes, blocks } = useHospital();
+  const { currentUser, intakes, verifiedClinicians } = useHospital();
+  const [subView, setSubView] = useState<'overview' | 'wellness' | 'gallery'>('overview');
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set(['prep-temp']));
   const [expandedGuide, setExpandedGuide] = useState<string>('guide-hydration');
 
@@ -101,250 +106,366 @@ export const PatientWaitingLounge: React.FC<PatientWaitingLoungeProps> = ({ onNa
     });
   };
 
-  const pendingIntakes = intakes.filter((i) => i.status === 'Pending_Triage');
   const myLatestIntake = intakes.find(
-    (i) => i.patientId === currentUser.id || i.patientName === currentUser.name
+    (i) => i.patientId === currentUser.id || i.patientAddress === currentUser.walletAddress
   );
   const completedPrep = checkedIds.size;
 
   return (
     <div className="space-y-6">
-      {/* Warm Hospitality Hero Card */}
-      <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 text-white shadow-sm">
-        <img
-          src={pediatricLounge}
-          alt="Hospi-Chain sunlit waiting lounge"
-          className="absolute inset-0 h-full w-full object-cover opacity-40"
-        />
-        <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-teal-950/75 to-slate-950/45" />
-
-        <div className="relative z-10 p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="space-y-2.5 max-w-2xl">
-            <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-amber-300">
-              <HeartHandshake className="h-4 w-4" />
-              <span>Patient Waiting Lounge</span>
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
-              Welcome, {currentUser.name}
-            </h2>
-            <p className="text-sm text-slate-200 leading-relaxed">
-              Make yourself comfortable while our attending physicians review active intakes. Talk directly with a doctor in Clinical Desk or Voice Consult, or unwind with our hospital virtual tour and breathing studio.
-            </p>
-            <div className="flex flex-wrap items-center gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => onNavigateTab('chatbot')}
-                className="h-10 px-4 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
-              >
-                <MessageSquareText className="h-4 w-4" />
-                <span>Talk to a Doctor Now</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateTab('voice')}
-                className="h-10 px-4 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-sm border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
-              >
-                <AudioLines className="h-4 w-4" />
-                <span>Start Voice Consult</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Live Consultation Readiness Summary */}
-          <div className="rounded-xl bg-white/10 backdrop-blur-md border border-white/15 p-4 sm:p-5 min-w-[250px] space-y-3">
-            <div className="flex items-center justify-between text-xs text-teal-200">
-              <span className="inline-flex items-center gap-1.5 font-medium">
-                <Clock className="h-3.5 w-3.5" />
-                <span>Live Queue Status</span>
-              </span>
-              <span className="font-mono">
-                {pendingIntakes.length} active
-              </span>
-            </div>
-            <div className="text-sm font-semibold text-white">
-              {myLatestIntake
-                ? `Your Intake: ${myLatestIntake.status.replace('_', ' ')}`
-                : 'Ready for Immediate Consultation'}
-            </div>
-            <div className="text-xs text-slate-200/90 flex items-center justify-between pt-2 border-t border-white/15">
-              <span className="inline-flex items-center gap-1">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-300" />
-                <span>Ledger Height</span>
-              </span>
-              <span className="font-mono tabular-nums text-amber-300">
-                #{blocks[blocks.length - 1]?.blockNumber ?? 0}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Middle Section: Interactive Pre-Visit Checklist + Quick Entertainment Shortcuts */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left 7 cols: Pre-Visit Prep Checklist */}
-        <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                Pre-Consultation Preparation Checklist
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Tick off these quick items so your attending physician has everything needed right away.
-              </p>
-            </div>
-            <span className="text-xs font-mono font-semibold text-teal-700 dark:text-teal-400 shrink-0 tabular-nums">
-              {completedPrep} / {PRE_VISIT_ITEMS.length} ready
-            </span>
-          </div>
-
-          <div className="space-y-2.5">
-            {PRE_VISIT_ITEMS.map((item) => {
-              const checked = checkedIds.has(item.id);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => toggleCheck(item.id)}
-                  className={`w-full text-left p-3.5 rounded-xl border transition-colors flex items-start gap-3 cursor-pointer ${
-                    checked
-                      ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/30'
-                      : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60'
-                  }`}
-                >
-                  {checked ? (
-                    <CheckSquare className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                  ) : (
-                    <Square className="h-4 w-4 text-slate-400 shrink-0 mt-0.5" />
-                  )}
-                  <div className="min-w-0">
-                    <div
-                      className={`text-sm font-medium ${
-                        checked
-                          ? 'text-emerald-950 dark:text-emerald-200 line-through decoration-emerald-400'
-                          : 'text-slate-900 dark:text-white'
-                      }`}
-                    >
-                      {item.label}
-                    </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      {item.hint}
-                    </p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Right 5 cols: Lounge Exploration Cards */}
-        <div className="lg:col-span-5 flex flex-col gap-4">
-          <button
-            type="button"
-            onClick={() => onNavigateTab('media')}
-            className="flex-1 text-left rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50/70 dark:from-amber-950/40 dark:to-slate-900 border border-amber-200/70 dark:border-amber-900/50 p-5 hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between gap-3"
-          >
-            <div className="space-y-1.5">
-              <div className="h-9 w-9 rounded-xl bg-amber-600 text-white flex items-center justify-center">
-                <Film className="h-4 w-4" />
-              </div>
-              <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                Guided Breathing &amp; Health Reels
-              </h3>
-              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Lower your pulse with our interactive 4-7-8 breathing studio and short chaptered medical reels.
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
-              <span>Open Wellness Hub</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigateTab('gallery')}
-            className="flex-1 text-left rounded-2xl bg-gradient-to-br from-teal-50 to-emerald-50/70 dark:from-teal-950/40 dark:to-slate-900 border border-teal-200/70 dark:border-teal-900/50 p-5 hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between gap-3"
-          >
-            <div className="space-y-1.5">
-              <div className="h-9 w-9 rounded-xl bg-teal-700 text-white flex items-center justify-center">
-                <Camera className="h-4 w-4" />
-              </div>
-              <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                Global Hospital Photo Gallery &amp; Tour
-              </h3>
-              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Take a full-screen visual walk through our glass atriums, healing gardens, and international care suites.
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-800 dark:text-teal-300">
-              <span>Explore Hospital Gallery</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {/* Illustrated Preventive Care Guides */}
-      <div className="space-y-3">
-        <div className="flex items-center gap-2">
-          <BookOpen className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-          <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-            Illustrated Care Guides
-          </h3>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {CARE_GUIDES.map((guide) => {
-            const isOpen = expandedGuide === guide.id;
+      {/* Focused Sub-View Switcher inside Waiting Room */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+        <div className="inline-flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800">
+          {(
+            [
+              { id: 'overview', label: 'Waiting Room', icon: HeartHandshake },
+              { id: 'wellness', label: 'Wellness & Breathing', icon: Film },
+              { id: 'gallery', label: 'Hospital Tour', icon: Camera },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = subView === tab.id;
             return (
-              <div
-                key={guide.id}
-                className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col"
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSubView(tab.id)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-teal-700 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
               >
-                <div className="h-40 overflow-hidden bg-slate-100 dark:bg-slate-800 relative">
-                  <img
-                    src={guide.image}
-                    alt={guide.title}
-                    className="h-full w-full object-cover"
-                  />
-                  <span className="absolute top-3 left-3 px-2.5 py-1 rounded-md bg-slate-950/70 text-white text-[11px] font-medium">
-                    {guide.tag}
-                  </span>
-                </div>
-                <div className="p-5 flex-1 flex flex-col justify-between space-y-3">
-                  <div className="space-y-1.5">
-                    <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
-                      {guide.title}
-                    </h4>
-                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                      {guide.summary}
-                    </p>
-                  </div>
-
-                  {isOpen && (
-                    <ul className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300">
-                      {guide.tips.map((tip) => (
-                        <li key={tip} className="leading-relaxed">
-                          • {tip}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => setExpandedGuide(isOpen ? '' : guide.id)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline cursor-pointer pt-1"
-                  >
-                    <span>{isOpen ? 'Hide practical steps' : 'Read practical steps'}</span>
-                    {isOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                  </button>
-                </div>
-              </div>
+                <Icon className="h-3.5 w-3.5" />
+                <span>{tab.label}</span>
+              </button>
             );
           })}
         </div>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('consult')}
+          className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer transition-colors"
+        >
+          <MessageSquareText className="h-3.5 w-3.5" />
+          <span>See a Doctor Now</span>
+        </button>
       </div>
+
+      {subView === 'wellness' && <HealthMediaHub />}
+      {subView === 'gallery' && <HospitalGallery />}
+
+      {subView === 'overview' && (
+        <>
+          {/* Warm Hospitality Hero Card */}
+          <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 text-white shadow-sm">
+            <img
+              src={pediatricLounge}
+              alt="Hospi-Chain sunlit waiting room"
+              className="absolute inset-0 h-full w-full object-cover opacity-40"
+            />
+            <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-teal-950/75 to-slate-950/45" />
+
+            <div className="relative z-10 p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+              <div className="space-y-2.5 max-w-2xl">
+                <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-amber-300">
+                  <HeartHandshake className="h-4 w-4" />
+                  <span>Patient Waiting Room</span>
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+                  Welcome, {currentUser.name}
+                </h2>
+                <p className="text-sm text-slate-200 leading-relaxed">
+                  Prepare calmly for your visit, check which verified doctors are available, or start an online chat or voice consultation whenever you are ready.
+                </p>
+                <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('consult')}
+                    className="h-10 px-4 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <MessageSquareText className="h-4 w-4" />
+                    <span>Talk to a Doctor</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('patient')}
+                    className="h-10 px-4 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-sm border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <FileText className="h-4 w-4" />
+                    <span>Open My Records</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Personal Readiness Summary */}
+              <div className="rounded-xl bg-white/10 backdrop-blur-md border border-white/15 p-4 sm:p-5 min-w-[250px] space-y-3">
+                <div className="flex items-center justify-between text-xs text-teal-200">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>Your Visit Status</span>
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {completedPrep}/{PRE_VISIT_ITEMS.length} ready
+                  </span>
+                </div>
+                <div className="text-sm font-semibold text-white">
+                  {myLatestIntake
+                    ? `Latest Check-In: ${myLatestIntake.status.replace('_', ' ')}`
+                    : 'Ready for Online Consultation'}
+                </div>
+                <div className="text-xs text-slate-200/90 flex items-center justify-between pt-2 border-t border-white/15">
+                  <span className="inline-flex items-center gap-1">
+                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-300" />
+                    <span>Verified Doctors</span>
+                  </span>
+                  <span className="font-mono tabular-nums text-amber-300">
+                    {verifiedClinicians.length > 0 ? `${verifiedClinicians.length} on roster` : '24/7 Desk'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Verified Doctors Available Section */}
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900 dark:text-white inline-flex items-center gap-2">
+                  <Stethoscope className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                  <span>Admin-Verified Doctors &amp; Specialists</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Every medical professional listed here has been verified and authorized by a Hospi-Chain Super Admin.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateTab('consult')}
+                className="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+              >
+                <span>Start Consultation</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {verifiedClinicians.length === 0 ? (
+              <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Our 24/7 Clinical Consultation Desk and Voice Consult are open right now. Newly verified Doctors, Dentists, and Surgeons appear here as soon as an administrator authorizes their credentials.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('consult')}
+                  className="h-9 px-4 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                >
+                  Open Doctors &amp; Consult
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                {verifiedClinicians.map((clinician) => (
+                  <div
+                    key={clinician.clinicianUid}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex items-start justify-between gap-3"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                        {clinician.displayName}
+                      </div>
+                      <div className="text-xs font-medium text-teal-700 dark:text-teal-400">
+                        Verified {clinician.role}
+                        {clinician.specialty ? ` · ${clinician.specialty}` : ''}
+                      </div>
+                      {(clinician.facilityName || clinician.city) && (
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">
+                          <MapPin className="h-3 w-3 shrink-0" />
+                          <span className="truncate">
+                            {[clinician.facilityName, clinician.city, clinician.country]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Middle Section: Interactive Pre-Visit Checklist + Wellness / Tour Cards */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                    Pre-Visit Preparation Checklist
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Tick off these quick items so your doctor has everything needed right away.
+                  </p>
+                </div>
+                <span className="text-xs font-mono font-semibold text-teal-700 dark:text-teal-400 shrink-0 tabular-nums">
+                  {completedPrep} / {PRE_VISIT_ITEMS.length} ready
+                </span>
+              </div>
+
+              <div className="space-y-2.5">
+                {PRE_VISIT_ITEMS.map((item) => {
+                  const checked = checkedIds.has(item.id);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => toggleCheck(item.id)}
+                      className={`w-full text-left p-3.5 rounded-xl border transition-colors flex items-start gap-3 cursor-pointer ${
+                        checked
+                          ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/30'
+                          : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                      }`}
+                    >
+                      {checked ? (
+                        <CheckSquare className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                      ) : (
+                        <Square className="h-4 w-4 text-slate-400 shrink-0 mt-0.5" />
+                      )}
+                      <div className="min-w-0">
+                        <div
+                          className={`text-sm font-medium ${
+                            checked
+                              ? 'text-emerald-950 dark:text-emerald-200 line-through decoration-emerald-400'
+                              : 'text-slate-900 dark:text-white'
+                          }`}
+                        >
+                          {item.label}
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          {item.hint}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 flex flex-col gap-4">
+              <button
+                type="button"
+                onClick={() => setSubView('wellness')}
+                className="flex-1 text-left rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50/70 dark:from-amber-950/40 dark:to-slate-900 border border-amber-200/70 dark:border-amber-900/50 p-5 hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-1.5">
+                  <div className="h-9 w-9 rounded-xl bg-amber-600 text-white flex items-center justify-center">
+                    <Film className="h-4 w-4" />
+                  </div>
+                  <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                    Guided Breathing &amp; Health Reels
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Lower your pulse with our interactive 4-7-8 breathing studio and short chaptered medical reels.
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                  <span>Open Wellness Studio</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSubView('gallery')}
+                className="flex-1 text-left rounded-2xl bg-gradient-to-br from-teal-50 to-emerald-50/70 dark:from-teal-950/40 dark:to-slate-900 border border-teal-200/70 dark:border-teal-900/50 p-5 hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-1.5">
+                  <div className="h-9 w-9 rounded-xl bg-teal-700 text-white flex items-center justify-center">
+                    <Camera className="h-4 w-4" />
+                  </div>
+                  <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                    Global Hospital Photo Tour
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Explore our glass atriums, healing gardens, and international care suites while you wait.
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-800 dark:text-teal-300">
+                  <span>Explore Hospital Gallery</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Illustrated Preventive Care Guides */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-2">
+              <BookOpen className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+              <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                Illustrated Care Guides
+              </h3>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              {CARE_GUIDES.map((guide) => {
+                const isOpen = expandedGuide === guide.id;
+                return (
+                  <div
+                    key={guide.id}
+                    className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col"
+                  >
+                    <div className="h-40 overflow-hidden bg-slate-100 dark:bg-slate-800 relative">
+                      <img
+                        src={guide.image}
+                        alt={guide.title}
+                        className="h-full w-full object-cover"
+                      />
+                      <span className="absolute top-3 left-3 px-2.5 py-1 rounded-md bg-slate-950/70 text-white text-[11px] font-medium">
+                        {guide.tag}
+                      </span>
+                    </div>
+                    <div className="p-5 flex-1 flex flex-col justify-between space-y-3">
+                      <div className="space-y-1.5">
+                        <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                          {guide.title}
+                        </h4>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                          {guide.summary}
+                        </p>
+                      </div>
+
+                      {isOpen && (
+                        <ul className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300">
+                          {guide.tips.map((tip) => (
+                            <li key={tip} className="leading-relaxed">
+                              • {tip}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setExpandedGuide(isOpen ? '' : guide.id)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline cursor-pointer pt-1"
+                      >
+                        <span>{isOpen ? 'Hide practical steps' : 'Read practical steps'}</span>
+                        {isOpen ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 };

@@ -9,9 +9,10 @@ import {
 } from './components/Navbar';
 import { LandingPage } from './components/LandingPage';
 import { OnboardingModal } from './components/OnboardingModal';
+import { PendingVerificationGate } from './components/PendingVerificationGate';
+import { AdminConsole } from './components/AdminConsole';
 import { PatientWaitingLounge } from './components/PatientWaitingLounge';
-import { HospitalGallery } from './components/HospitalGallery';
-import { HealthMediaHub } from './components/HealthMediaHub';
+import { PatientConsultHub } from './components/PatientConsultHub';
 import { PatientPortal } from './components/PatientPortal';
 import { DoctorPortal } from './components/DoctorPortal';
 import { EpidemiologyDashboard } from './components/EpidemiologyDashboard';
@@ -20,12 +21,16 @@ import { DiagnosticLabQueue } from './components/DiagnosticLabQueue';
 import { PharmacyDispensingDesk } from './components/PharmacyDispensingDesk';
 import { HospitalReferralBoard } from './components/HospitalReferralBoard';
 import { LedgerExplorer } from './components/LedgerExplorer';
-import { GeminiChatbot } from './components/GeminiChatbot';
-import { LiveVoiceConversation } from './components/LiveVoiceConversation';
 import { WebRtcConsultationModal } from './components/WebRtcConsultationModal';
 import { ToastContainer } from './components/Toast';
 import { HospiChainLogo } from './components/HospiChainLogo';
 import { DispatchDraft } from './types/hospital';
+import {
+  getAllowedTabsForUser,
+  getHomeTabForUser,
+  isPendingOrRejectedAccount,
+  isApprovedClinician,
+} from './lib/rbac';
 import { AlertTriangle, X, ExternalLink, Copy, Check, RefreshCw } from 'lucide-react';
 
 interface ErrorBoundaryState {
@@ -99,20 +104,42 @@ const AppContent: React.FC = () => {
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
 
-  // When a Doctor completes onboarding or signs in, offer Physician Triage cleanly if desired
+  const allowedTabs = getAllowedTabsForUser(currentUser);
+  const homeTab = getHomeTabForUser(currentUser);
+
+  // Strict Route Guard: Ensure activeTab is ALWAYS permitted for the user's verified role
   useEffect(() => {
-    if (firebaseUser && !needsOnboarding && currentUser.role === 'Doctor' && activeTab === 'lounge') {
-      setActiveTab('doctor');
+    if (!firebaseUser || needsOnboarding || isPendingOrRejectedAccount(currentUser)) return;
+    if (!allowedTabs.includes(activeTab)) {
+      setActiveTab(homeTab);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [firebaseUser, needsOnboarding, currentUser.role]);
+  }, [firebaseUser, needsOnboarding, currentUser.role, currentUser.isSuperAdmin, currentUser.verificationStatus, activeTab]);
+
+  // Also land newly signed-in Super Admin or Verified Clinician directly on their home tab
+  useEffect(() => {
+    if (firebaseUser && !needsOnboarding && !isPendingOrRejectedAccount(currentUser)) {
+      setActiveTab(homeTab);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firebaseUser?.uid, currentUser.role, currentUser.isSuperAdmin, currentUser.verificationStatus]);
+
+  const handleNavigateTab = (tab: WorkspaceTab) => {
+    if (allowedTabs.includes(tab)) {
+      setActiveTab(tab);
+    } else {
+      setActiveTab(homeTab);
+    }
+  };
 
   const openDispatchModal = () => {
+    if (!currentUser.isSuperAdmin && !isApprovedClinician(currentUser)) return;
     setDispatchDraft(null);
     setIsDispatchOpen(true);
   };
 
   const openDispatchWithDraft = (draft: DispatchDraft) => {
+    if (!currentUser.isSuperAdmin && !isApprovedClinician(currentUser)) return;
     setDispatchDraft(draft);
     setIsDispatchOpen(true);
   };
@@ -136,7 +163,9 @@ const AppContent: React.FC = () => {
 
   const handleProceedToDiagnosis = () => {
     setIsCallModalOpen(false);
-    setActiveTab('doctor');
+    if (allowedTabs.includes('doctor')) {
+      setActiveTab('doctor');
+    }
   };
 
   // 1. Clean Loading Screen while Firebase restores session
@@ -162,7 +191,7 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 3. First-Time Real User Profile Setup (anchored to Firestore + Blockchain)
+  // 3. First-Time Real User Profile Setup (Patient instant; Clinician pending admin approval)
   if (needsOnboarding) {
     return (
       <>
@@ -172,51 +201,69 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 4. Authenticated Global Hospital Workspace
+  // 4. Hard Verification Gate: Block unverified or rejected clinicians until Super Admin approves
+  if (isPendingOrRejectedAccount(currentUser)) {
+    return (
+      <>
+        <PendingVerificationGate />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  const effectiveTab = allowedTabs.includes(activeTab) ? activeTab : homeTab;
+
+  // 5. Role-Scoped Authenticated Hospital Workspace
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-150">
-      {/* Collapsible Pop-In / Pop-Out Services Drawer */}
+      {/* Collapsible Role-Scoped Services Drawer */}
       <ClinicalSidebar
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        activeTab={effectiveTab}
+        setActiveTab={handleNavigateTab}
         menuOpen={menuOpen}
         setMenuOpen={setMenuOpen}
         onOpenDispatch={openDispatchModal}
       />
 
-      {/* Focused Single-Row Header with Three-Stroke Menu Button + Live Block Ticker */}
+      {/* Focused Single-Row Header */}
       <ClinicalHeader
-        activeTab={activeTab}
+        activeTab={effectiveTab}
         menuOpen={menuOpen}
         onToggleMenu={() => setMenuOpen((prev) => !prev)}
-        onNavigateTab={setActiveTab}
+        onNavigateTab={handleNavigateTab}
         onOpenDispatch={openDispatchModal}
       />
 
-      {/* Primary Full-Width Workspace Content */}
+      {/* Role-Guarded Workspace Content */}
       <main className="flex-1 w-full max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {activeTab === 'lounge' && <PatientWaitingLounge onNavigateTab={setActiveTab} />}
-        {activeTab === 'patient' && <PatientPortal onLaunchCall={handleLaunchCall} />}
-        {activeTab === 'gallery' && <HospitalGallery />}
-        {activeTab === 'media' && <HealthMediaHub />}
-        {activeTab === 'doctor' && (
-          <DoctorPortal onLaunchCall={handleLaunchCall} onNavigateTab={setActiveTab} />
+        {effectiveTab === 'admin' && currentUser.isSuperAdmin && <AdminConsole />}
+        {effectiveTab === 'lounge' && allowedTabs.includes('lounge') && (
+          <PatientWaitingLounge onNavigateTab={handleNavigateTab} />
         )}
-        {activeTab === 'epidemiology' && <EpidemiologyDashboard />}
-        {activeTab === 'wards' && <WardBedManager />}
-        {activeTab === 'labs' && (
+        {effectiveTab === 'consult' && allowedTabs.includes('consult') && <PatientConsultHub />}
+        {effectiveTab === 'patient' && allowedTabs.includes('patient') && (
+          <PatientPortal onLaunchCall={handleLaunchCall} />
+        )}
+        {effectiveTab === 'doctor' && allowedTabs.includes('doctor') && (
+          <DoctorPortal onLaunchCall={handleLaunchCall} onNavigateTab={handleNavigateTab} />
+        )}
+        {effectiveTab === 'wards' && allowedTabs.includes('wards') && <WardBedManager />}
+        {effectiveTab === 'labs' && allowedTabs.includes('labs') && (
           <DiagnosticLabQueue onOpenDispatchWithDraft={openDispatchWithDraft} />
         )}
-        {activeTab === 'pharmacy' && <PharmacyDispensingDesk />}
-        {activeTab === 'referrals' && (
+        {effectiveTab === 'pharmacy' && allowedTabs.includes('pharmacy') && (
+          <PharmacyDispensingDesk />
+        )}
+        {effectiveTab === 'referrals' && allowedTabs.includes('referrals') && (
           <HospitalReferralBoard onOpenDispatchWithDraft={openDispatchWithDraft} />
         )}
-        {activeTab === 'chatbot' && <GeminiChatbot />}
-        {activeTab === 'voice' && <LiveVoiceConversation />}
-        {activeTab === 'ledger' && <LedgerExplorer />}
+        {effectiveTab === 'epidemiology' && allowedTabs.includes('epidemiology') && (
+          <EpidemiologyDashboard />
+        )}
+        {effectiveTab === 'ledger' && allowedTabs.includes('ledger') && <LedgerExplorer />}
       </main>
 
-      {/* Compact Floating Corner Error Notice Box (small & clean — never takes over the screen) */}
+      {/* Compact Floating Corner Error Notice Box */}
       {authError && (
         <div
           role="alert"
@@ -351,7 +398,7 @@ const AppContent: React.FC = () => {
       <ToastContainer
         toasts={toasts}
         onDismiss={dismissToast}
-        onViewTx={() => setActiveTab('ledger')}
+        onViewTx={allowedTabs.includes('ledger') ? () => handleNavigateTab('ledger') : undefined}
       />
     </div>
   );
