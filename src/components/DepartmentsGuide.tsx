@@ -130,75 +130,56 @@ interface DepartmentsGuideProps {
 
 export const DepartmentsGuide: React.FC<DepartmentsGuideProps> = ({ onConsultSpecialty }) => {
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-        <div>
-          <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-            8 Hospital Departments &amp; Specialty Wings
-          </h3>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-            Explore what each care wing covers, how to prepare, and jump straight into the matching consultation desk.
-          </p>
-        </div>
-      </div>
+    <section aria-labelledby="departments-guide-heading" className="space-y-5">
+      <h2 id="departments-guide-heading" className="text-2xl font-bold text-slate-900 dark:text-white">
+        Hospital Departments
+      </h2>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {DEPARTMENTS.map((dept) => {
           const Icon = dept.icon;
           return (
-            <div
+            <article
               key={dept.id}
-              className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row hover:border-teal-400 transition-colors"
+              className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row hover:border-teal-500 transition-colors"
             >
-              <div className="relative sm:w-48 h-44 sm:h-auto shrink-0 bg-slate-900 overflow-hidden">
+              <div className="relative sm:w-44 h-44 sm:h-auto shrink-0 bg-slate-900 overflow-hidden">
                 <img
                   src={dept.image}
                   alt={dept.name}
                   className="h-full w-full object-cover"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-transparent to-transparent" />
                 <span
-                  className={`absolute top-3 left-3 h-9 w-9 rounded-xl ${dept.accent} text-white flex items-center justify-center shadow-md`}
+                  className={`absolute top-3 left-3 h-10 w-10 rounded-xl ${dept.accent} text-white flex items-center justify-center shadow-md`}
+                  aria-hidden="true"
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon className="h-5 w-5" />
                 </span>
               </div>
 
-              <div className="p-5 flex-1 flex flex-col justify-between gap-3">
-                <div className="space-y-2">
-                  <div>
-                    <h4 className="text-base font-bold text-slate-900 dark:text-white leading-snug">
-                      {dept.name}
-                    </h4>
-                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
-                      {dept.tagline}
-                    </p>
-                  </div>
-
-                  <ul className="space-y-1 text-xs text-slate-700 dark:text-slate-300 pt-1">
-                    {dept.treats.map((item) => (
-                      <li key={item}>• {item}</li>
-                    ))}
-                  </ul>
-
-                  <p className="text-[11px] text-amber-900 dark:text-amber-300 bg-amber-50/80 dark:bg-amber-950/30 rounded-lg px-2.5 py-1.5 border border-amber-200/60 dark:border-amber-900/40">
-                    <strong>Prep tip:</strong> {dept.prepTip}
+              <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                <div className="space-y-1.5">
+                  <h3 className="text-xl font-bold text-slate-900 dark:text-white leading-snug">
+                    {dept.name}
+                  </h3>
+                  <p className="text-base text-slate-700 dark:text-slate-300 leading-snug">
+                    {dept.tagline}
                   </p>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => onConsultSpecialty(dept.specialty)}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-700 dark:text-teal-400 hover:text-teal-900 dark:hover:text-teal-300 cursor-pointer pt-1"
+                  className="min-h-[48px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-base font-bold inline-flex items-center justify-center gap-2 cursor-pointer self-start"
                 >
-                  <span>Consult This Department</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <span>Consult</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
-            </div>
+            </article>
           );
         })}
       </div>
-    </div>
+    </section>
   );
 };

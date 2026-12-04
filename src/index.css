@@ -62,9 +62,109 @@
     font-variant-numeric: tabular-nums;
   }
 
+  body {
+    font-size: 16px;
+    line-height: 1.55;
+    overflow-x: hidden;
+  }
+
   .dark body {
     letter-spacing: 0.008em;
   }
+
+  /* WCAG 2.2 AA: High-visibility keyboard focus ring & Focus Not Obscured */
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 3px solid #0d9488;
+    outline-offset: 2px;
+    scroll-margin-top: 88px;
+    scroll-margin-bottom: 88px;
+  }
+
+  .dark a:focus-visible,
+  .dark button:focus-visible,
+  .dark input:focus-visible,
+  .dark select:focus-visible,
+  .dark textarea:focus-visible,
+  .dark [tabindex]:focus-visible {
+    outline-color: #fbbf24;
+  }
+}
+
+/* Skip to main content link (WCAG 2.4.1 Bypass Blocks) */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 16px;
+  z-index: 100;
+  background: #0f766e;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 1rem;
+  padding: 12px 20px;
+  border-radius: 12px;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
+  transition: top 150ms ease;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: 16px;
+  outline: 3px solid #fbbf24;
+  outline-offset: 2px;
+}
+
+/* Scalable root font size for low-vision & mobile readability */
+html.text-scale-normal {
+  font-size: 100%;
+}
+html.text-scale-large {
+  font-size: 114%;
+}
+html.text-scale-xlarge {
+  font-size: 128%;
+}
+
+/* High Contrast Mode (WCAG AAA 7:1+) */
+html.high-contrast {
+  --border: 222 47% 20%;
+  --muted-foreground: 222 47% 18%;
+}
+
+html.high-contrast.light body {
+  background-color: #ffffff;
+  color: #020617;
+}
+
+html.high-contrast.light .border-slate-200,
+html.high-contrast.light .border-slate-300,
+html.high-contrast.light .border-amber-200\/70,
+html.high-contrast.light .border-teal-200\/70 {
+  border-color: #0f172a !important;
+}
+
+html.high-contrast.light .text-slate-500,
+html.high-contrast.light .text-slate-600 {
+  color: #0f172a !important;
+}
+
+html.high-contrast.dark body {
+  background-color: #000000;
+  color: #ffffff;
+}
+
+html.high-contrast.dark .border-slate-800,
+html.high-contrast.dark .border-slate-700 {
+  border-color: #fbbf24 !important;
+}
+
+html.high-contrast.dark .text-slate-400,
+html.high-contrast.dark .text-slate-300 {
+  color: #ffffff !important;
 }
 
 html.light {

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useHospital } from '../context/HospitalContext';
+import { useAccessibility } from '../context/AccessibilityContext';
 import { ClinicianRole, RequestedRole } from '../types/hospital';
 import { HospiChainLogo } from './HospiChainLogo';
 import {
@@ -9,19 +10,21 @@ import {
   ShieldCheck,
   ShieldAlert,
   RefreshCw,
-  Building2,
   Compass,
+  Volume2,
+  Accessibility,
 } from 'lucide-react';
 
-const CLINICIAN_TITLES: { value: ClinicianRole; label: string; hint: string }[] = [
-  { value: 'Doctor', label: 'Doctor', hint: 'General Medicine & Triage' },
-  { value: 'Dentist', label: 'Dentist', hint: 'Dental & Oral Care' },
-  { value: 'Surgeon', label: 'Surgeon', hint: 'Surgical & Trauma Care' },
+const CLINICIAN_TITLES: { value: ClinicianRole; label: string }[] = [
+  { value: 'Doctor', label: 'Doctor' },
+  { value: 'Dentist', label: 'Dentist' },
+  { value: 'Surgeon', label: 'Surgeon' },
 ];
 
 export const OnboardingModal: React.FC = () => {
   const { currentUser, firebaseUser, completeUserOnboarding, isSavingOnboarding, signOutFirebase } =
     useHospital();
+  const { readPageAloud, openA11yPanel } = useAccessibility();
 
   const [name, setName] = useState(currentUser.name || firebaseUser?.displayName || '');
   const [accountTrack, setAccountTrack] = useState<'Patient' | 'Clinician'>('Patient');
@@ -53,14 +56,12 @@ export const OnboardingModal: React.FC = () => {
             if (detectedCountry) setCountry(detectedCountry);
           }
         } catch {
-          // Allow manual entry
+          // Manual entry fallback
         } finally {
           setIsLocating(false);
         }
       },
-      () => {
-        setIsLocating(false);
-      },
+      () => setIsLocating(false),
       { timeout: 6000 }
     );
   };
@@ -69,11 +70,11 @@ export const OnboardingModal: React.FC = () => {
     e.preventDefault();
     setFormError('');
     if (!name.trim()) {
-      setFormError('Please enter your full name.');
+      setFormError('Enter your full name.');
       return;
     }
     if (!city.trim() || !country.trim()) {
-      setFormError('Please enter your city and country so we can match local hospitals.');
+      setFormError('Enter your city and country.');
       return;
     }
 
@@ -91,145 +92,124 @@ export const OnboardingModal: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-4 sm:p-6">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-4 sm:p-6"
+    >
       <div className="w-full max-w-xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden">
-        {/* Top Accent Header */}
-        <div className="bg-teal-800 dark:bg-teal-950 px-6 sm:px-8 py-6 text-white flex items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="bg-white/95 inline-flex px-2.5 py-1.5 rounded-lg mb-2">
+        {/* Header */}
+        <div className="bg-teal-800 dark:bg-teal-950 px-6 sm:px-8 py-6 text-white space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="bg-white/95 inline-flex px-2.5 py-1.5 rounded-lg">
               <HospiChainLogo size="sm" showWordmark />
             </div>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-              Set Up Your Account
-            </h1>
-            <p className="text-xs sm:text-sm text-teal-100">
-              Signed in as {firebaseUser?.email}. Tell us how you will use Hospi-Chain.
-            </p>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={readPageAloud}
+                aria-label="Read page aloud"
+                className="min-h-[44px] min-w-[44px] rounded-xl bg-white/15 hover:bg-white/25 inline-flex items-center justify-center cursor-pointer"
+              >
+                <Volume2 className="h-5 w-5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={openA11yPanel}
+                aria-label="Open accessibility settings"
+                className="min-h-[44px] min-w-[44px] rounded-xl bg-amber-400 text-slate-950 inline-flex items-center justify-center cursor-pointer"
+              >
+                <Accessibility className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
-          {firebaseUser?.photoURL && (
-            <img
-              src={firebaseUser.photoURL}
-              alt={name || 'Account'}
-              referrerPolicy="no-referrer"
-              className="h-14 w-14 rounded-full border-2 border-white/40 object-cover shrink-0"
-            />
-          )}
+
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+            Set Up Your Account
+          </h1>
         </div>
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-6 sm:p-8 space-y-5">
-          {/* Role Track Selection */}
-          <div className="space-y-2">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Choose your account type
-            </label>
+          {/* Role Selection */}
+          <fieldset className="space-y-2.5">
+            <legend className="text-base font-bold text-slate-900 dark:text-white">
+              Account Type
+            </legend>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
+                aria-pressed={accountTrack === 'Patient'}
                 onClick={() => setAccountTrack('Patient')}
-                className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
+                className={`min-h-[76px] p-4 rounded-xl border text-left transition-all cursor-pointer ${
                   accountTrack === 'Patient'
-                    ? 'border-teal-600 bg-teal-50/70 dark:bg-teal-950/50 ring-1 ring-teal-600'
-                    : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                    ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/50 ring-2 ring-teal-600'
+                    : 'border-slate-300 dark:border-slate-700'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span className="inline-flex items-center gap-2 font-semibold text-sm text-slate-900 dark:text-white">
-                    <User
-                      className={`h-4 w-4 ${
-                        accountTrack === 'Patient'
-                          ? 'text-teal-700 dark:text-teal-400'
-                          : 'text-slate-400'
-                      }`}
-                    />
-                    <span>Patient</span>
-                  </span>
-                  <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                    Instant access
-                  </span>
+                <div className="flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">
+                  <User className="h-5 w-5 text-teal-700 dark:text-teal-400" aria-hidden="true" />
+                  <span>Patient</span>
                 </div>
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-snug">
-                  Enter the Waiting Room, talk with verified doctors, and view your own medical records.
+                <p className="text-sm text-slate-700 dark:text-slate-300 mt-1">
+                  Instant access
                 </p>
               </button>
 
               <button
                 type="button"
+                aria-pressed={accountTrack === 'Clinician'}
                 onClick={() => setAccountTrack('Clinician')}
-                className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
+                className={`min-h-[76px] p-4 rounded-xl border text-left transition-all cursor-pointer ${
                   accountTrack === 'Clinician'
-                    ? 'border-teal-600 bg-teal-50/70 dark:bg-teal-950/50 ring-1 ring-teal-600'
-                    : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                    ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/50 ring-2 ring-teal-600'
+                    : 'border-slate-300 dark:border-slate-700'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span className="inline-flex items-center gap-2 font-semibold text-sm text-slate-900 dark:text-white">
-                    <Stethoscope
-                      className={`h-4 w-4 ${
-                        accountTrack === 'Clinician'
-                          ? 'text-teal-700 dark:text-teal-400'
-                          : 'text-slate-400'
-                      }`}
-                    />
-                    <span>Medical Staff</span>
-                  </span>
-                  <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
-                    Admin verified
-                  </span>
+                <div className="flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">
+                  <Stethoscope className="h-5 w-5 text-teal-700 dark:text-teal-400" aria-hidden="true" />
+                  <span>Medical Staff</span>
                 </div>
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-snug">
-                  Doctors, dentists, and surgeons requesting access to Triage, Wards, Labs, Pharmacy, and Referrals.
+                <p className="text-sm text-amber-800 dark:text-amber-300 mt-1 font-medium">
+                  Admin approval needed
                 </p>
               </button>
             </div>
-          </div>
+          </fieldset>
 
-          {/* Clinician Specific Title + Admin Verification Notice */}
           {accountTrack === 'Clinician' && (
-            <div className="space-y-4 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/60 dark:bg-amber-950/25 p-4">
-              <div className="flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
-                <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                <p className="leading-relaxed">
-                  <strong>Admin verification required:</strong> To protect patient privacy, clinical accounts stay locked until a Hospi-Chain Super Admin reviews and authorizes your role.
-                </p>
+            <div className="space-y-3 rounded-xl border border-amber-300 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 p-4">
+              <div className="flex items-center gap-2 text-sm font-semibold text-amber-950 dark:text-amber-200">
+                <ShieldAlert className="h-5 w-5 text-amber-700 shrink-0" aria-hidden="true" />
+                <span>Admin verifies staff before clinical access.</span>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Requested Clinical Role
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {CLINICIAN_TITLES.map((item) => {
-                    const selected = clinicianTitle === item.value;
-                    return (
-                      <button
-                        key={item.value}
-                        type="button"
-                        onClick={() => setClinicianTitle(item.value)}
-                        className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
-                          selected
-                            ? 'border-teal-600 bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 ring-1 ring-teal-600'
-                            : 'border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        <div className="text-xs font-semibold">{item.label}</div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                          {item.hint}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="grid grid-cols-3 gap-2" role="group" aria-label="Medical staff title">
+                {CLINICIAN_TITLES.map((item) => {
+                  const selected = clinicianTitle === item.value;
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setClinicianTitle(item.value)}
+                      className={`min-h-[48px] px-3 rounded-xl border text-base font-bold transition-colors cursor-pointer ${
+                        selected
+                          ? 'border-teal-700 bg-teal-700 text-white'
+                          : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
 
           {/* Full Name */}
           <div className="space-y-1.5">
-            <label
-              htmlFor="onboarding-name"
-              className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-            >
+            <label htmlFor="onboarding-name" className="block text-sm font-bold text-slate-800 dark:text-slate-200">
               Full Name
             </label>
             <input
@@ -238,115 +218,122 @@ export const OnboardingModal: React.FC = () => {
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder={
-                accountTrack === 'Clinician' ? 'e.g. Dr. Maya Lin' : 'e.g. Daniel Carter'
-              }
-              className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+              placeholder="Enter your name"
+              className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-base text-slate-900 dark:text-white"
             />
           </div>
 
-          {/* Location Row */}
+          {/* City & Country */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
-                <MapPin className="h-3.5 w-3.5 text-teal-600" />
-                <span>Your City &amp; Country</span>
-              </label>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-bold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5">
+                <MapPin className="h-4 w-4 text-teal-600" aria-hidden="true" />
+                <span>Location</span>
+              </span>
               <button
                 type="button"
                 onClick={handleDetectLocation}
                 disabled={isLocating}
-                className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline cursor-pointer disabled:opacity-60"
+                className="min-h-[40px] px-2 inline-flex items-center gap-1.5 text-sm font-bold text-teal-700 dark:text-teal-400 hover:underline cursor-pointer disabled:opacity-60"
               >
-                <Compass className={`h-3.5 w-3.5 ${isLocating ? 'animate-spin' : ''}`} />
-                <span>{isLocating ? 'Locating…' : 'Detect my city'}</span>
+                <Compass className={`h-4 w-4 ${isLocating ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>{isLocating ? 'Locating…' : 'Use GPS'}</span>
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                type="text"
-                required
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                placeholder="City (e.g. London, Toronto, Lagos)"
-                className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-600"
-              />
-              <input
-                type="text"
-                required
-                value={country}
-                onChange={(e) => setCountry(e.target.value)}
-                placeholder="Country (e.g. United Kingdom, USA)"
-                className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-600"
-              />
+              <div>
+                <label htmlFor="onboarding-city" className="sr-only">City</label>
+                <input
+                  id="onboarding-city"
+                  type="text"
+                  required
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  placeholder="City"
+                  className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-base text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label htmlFor="onboarding-country" className="sr-only">Country</label>
+                <input
+                  id="onboarding-country"
+                  type="text"
+                  required
+                  value={country}
+                  onChange={(e) => setCountry(e.target.value)}
+                  placeholder="Country"
+                  className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-base text-slate-900 dark:text-white"
+                />
+              </div>
             </div>
           </div>
 
-          {/* Optional Clinician Practice Info */}
           {accountTrack === 'Clinician' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="onboarding-specialty" className="block text-sm font-bold text-slate-800 dark:text-slate-200 mb-1">
                   Specialty (Optional)
                 </label>
                 <input
+                  id="onboarding-specialty"
                   type="text"
                   value={specialty}
                   onChange={(e) => setSpecialty(e.target.value)}
-                  placeholder="e.g. Family Medicine, Orthodontics"
-                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  placeholder="e.g. Family Medicine"
+                  className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-base text-slate-900 dark:text-white"
                 />
               </div>
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1">
-                  <Building2 className="h-3.5 w-3.5 text-slate-400" />
-                  <span>Hospital / Clinic (Optional)</span>
+              <div>
+                <label htmlFor="onboarding-facility" className="block text-sm font-bold text-slate-800 dark:text-slate-200 mb-1">
+                  Clinic (Optional)
                 </label>
                 <input
+                  id="onboarding-facility"
                   type="text"
                   value={facilityName}
                   onChange={(e) => setFacilityName(e.target.value)}
-                  placeholder="e.g. St. Jude International"
-                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  placeholder="Hospital name"
+                  className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-base text-slate-900 dark:text-white"
                 />
               </div>
             </div>
           )}
 
           {formError && (
-            <p className="text-xs font-medium text-red-600 dark:text-red-400">{formError}</p>
+            <p role="alert" className="text-sm font-bold text-red-700 dark:text-red-400">
+              {formError}
+            </p>
           )}
 
-          {/* Actions */}
-          <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div className="pt-2 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-3">
             <button
               type="button"
               onClick={signOutFirebase}
-              className="text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+              className="min-h-[48px] px-4 rounded-xl text-sm font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
-              Switch Google account
+              Switch account
             </button>
             <button
               type="submit"
               disabled={isSavingOnboarding}
-              className="w-full sm:w-auto h-11 px-6 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+              className="min-h-[52px] px-6 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-base inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:opacity-60"
             >
               {isSavingOnboarding ? (
-                <RefreshCw className="h-4 w-4 animate-spin" />
+                <RefreshCw className="h-5 w-5 animate-spin" aria-hidden="true" />
               ) : (
-                <ShieldCheck className="h-4 w-4" />
+                <ShieldCheck className="h-5 w-5" aria-hidden="true" />
               )}
               <span>
                 {isSavingOnboarding
-                  ? 'Saving Account…'
+                  ? 'Saving…'
                   : accountTrack === 'Clinician'
-                  ? `Request ${clinicianTitle} Verification`
-                  : 'Enter as Patient'}
+                  ? `Request ${clinicianTitle} Access`
+                  : 'Enter Hospital'}
               </span>
             </button>
           </div>
         </form>
       </div>
-    </div>
+    </main>
   );
 };

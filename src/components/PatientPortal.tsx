@@ -189,39 +189,37 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ onLaunchCall }) =>
         <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-900/75 to-teal-950/55" />
 
         <div className="relative z-10 w-full p-6 sm:p-7 flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div className="space-y-2 max-w-2xl">
-            <div className="flex items-center gap-2.5">
-              <HospiChainLogo size="sm" showWordmark={false} />
-              <span className="text-xs font-medium text-teal-200">
-                {currentUser.jurisdiction || 'Hospi-Chain Medical Network'}
-              </span>
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-              Welcome, {currentUser.name}
-            </h2>
-            <p className="text-sm text-slate-200/90 leading-relaxed">
-              Submit communicable disease symptom assessments, join encrypted video consultations, and access verified clearance passes and prescriptions.
+          <div className="space-y-1.5 max-w-xl">
+            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
+              My Records
+            </h1>
+            <p className="text-base text-slate-100">
+              {currentUser.name} · Check-ins, prescriptions &amp; receipts
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <Button variant="primary" onClick={handleQuickTelehealth}>
-              <Video className="h-4 w-4" />
-              <span>Join Telehealth Room</span>
+            <Button variant="primary" size="lg" onClick={handleQuickTelehealth}>
+              <Video className="h-5 w-5" aria-hidden="true" />
+              <span>Join Video Call</span>
             </Button>
           </div>
         </div>
       </div>
 
-      {/* Clean Segmented Sub-Navigation */}
-      <div className="flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-3 overflow-x-auto">
+      {/* Accessible Big Sub-Navigation */}
+      <div
+        role="tablist"
+        aria-label="My records sections"
+        className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 overflow-x-auto"
+      >
         {(
           [
-            { id: 'intake', label: 'Symptom Check-In', icon: Thermometer },
-            { id: 'pass', label: 'Clearance Pass', icon: ShieldCheck },
-            { id: 'prescriptions', label: `My Prescriptions (${patientPrescriptions.length})`, icon: Pill },
-            { id: 'history', label: `My Check-Ins (${patientIntakes.length})`, icon: FileText },
-            { id: 'receipts', label: `Sealed Receipts (${mySealedBlocks.length})`, icon: Lock },
+            { id: 'intake', label: 'Check-In', icon: Thermometer },
+            { id: 'pass', label: 'Pass', icon: ShieldCheck },
+            { id: 'prescriptions', label: `Prescriptions (${patientPrescriptions.length})`, icon: Pill },
+            { id: 'history', label: `History (${patientIntakes.length})`, icon: FileText },
+            { id: 'receipts', label: `Receipts (${mySealedBlocks.length})`, icon: Lock },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -230,14 +228,16 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ onLaunchCall }) =>
             <button
               key={tab.id}
               type="button"
+              role="tab"
+              aria-selected={active}
               onClick={() => setSubTab(tab.id)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl text-sm sm:text-base font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 active
-                  ? 'bg-teal-700 dark:bg-teal-500 text-white dark:text-slate-950'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                  ? 'bg-teal-700 text-white'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" />
+              <Icon className="h-4 w-4" aria-hidden="true" />
               <span>{tab.label}</span>
             </button>
           );
@@ -249,9 +249,9 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({ onLaunchCall }) =>
         <form onSubmit={handleSubmitIntake} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <Card className="lg:col-span-8">
             <CardHeader className="border-b border-slate-100 dark:border-slate-800/80">
-              <CardTitle>Communicable Disease Intake Assessment</CardTitle>
-              <CardDescription>
-                Complete your current clinical presentation to enter the attending physician triage queue.
+              <CardTitle className="text-xl font-bold">Symptom Check-In</CardTitle>
+              <CardDescription className="text-base">
+                Send your symptoms to a doctor.
               </CardDescription>
             </CardHeader>
             <CardContent className="pt-6 space-y-6">
