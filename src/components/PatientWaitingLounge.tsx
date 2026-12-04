@@ -95,7 +95,7 @@ const CARE_GUIDES = [
 export const PatientWaitingLounge: React.FC<PatientWaitingLoungeProps> = ({ onNavigateTab }) => {
   const { currentUser, intakes, verifiedClinicians } = useHospital();
   const [subView, setSubView] = useState<'overview' | 'wellness' | 'gallery'>('overview');
-  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set(['prep-temp']));
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [expandedGuide, setExpandedGuide] = useState<string>('guide-hydration');
 
   const toggleCheck = (id: string) => {

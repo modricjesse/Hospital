@@ -223,9 +223,15 @@ export const PathogenHeatmapD3: React.FC<PathogenHeatmapD3Props> = ({
       </CardHeader>
 
       <CardContent className="pt-4 relative" ref={containerRef}>
-        <div className="overflow-x-auto">
-          <svg ref={svgRef} className="block" />
-        </div>
+        {jurisdictions.length === 0 ? (
+          <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+            No confirmed pathogen clusters logged yet. Once verified clinicians record communicable diagnoses, real prevalence data will plot here automatically.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <svg ref={svgRef} className="block" />
+          </div>
+        )}
 
         {tooltipData && (
           <div

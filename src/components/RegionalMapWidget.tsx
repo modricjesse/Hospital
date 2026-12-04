@@ -139,7 +139,9 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
 
   const activeCenter = focusTarget
     ? { lat: focusTarget.lat, lng: focusTarget.lng }
-    : { lat: selectedZone.lat, lng: selectedZone.lng };
+    : selectedZone
+    ? { lat: selectedZone.lat, lng: selectedZone.lng }
+    : { lat: 20, lng: 0 };
 
   const clearPolylines = useCallback(() => {
     polylinesRef.current.forEach((p) => p.setMap(null));
@@ -310,7 +312,9 @@ const SurveillanceMapCanvas: React.FC<MapCanvasProps> = ({
       clearPolylines();
 
       const originCoords = userOrigin || activeCenter;
-      const originLabel = userOrigin ? 'Your current location' : focusTarget?.label || selectedZone.name;
+      const originLabel = userOrigin
+        ? 'Your current location'
+        : focusTarget?.label || selectedZone?.name || 'Map center';
 
       try {
         const RouteClass = (routesLib as any).Route;
@@ -601,7 +605,9 @@ export const RegionalMapWidget: React.FC<RegionalMapWidgetProps> = ({
     }
   };
 
-  const directoryLocationLabel = focusTarget?.label || `${selectedZone.name}, ${selectedZone.state}`;
+  const directoryLocationLabel =
+    focusTarget?.label ||
+    (selectedZone ? `${selectedZone.name}, ${selectedZone.state}` : 'Worldwide Hospital Search');
 
   return (
     <div className="space-y-4">

@@ -5,6 +5,7 @@ import {
   ClinicalSidebar,
   ClinicalHeader,
   GmailAssistantModal,
+  UserProfileModal,
   WorkspaceTab,
 } from './components/Navbar';
 import { LandingPage } from './components/LandingPage';
@@ -103,6 +104,7 @@ const AppContent: React.FC = () => {
   >('direct');
   const [consultSpecialty, setConsultSpecialty] = useState<AssistantSpecialty>('general');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isCallModalOpen, setIsCallModalOpen] = useState(false);
   const [isDispatchOpen, setIsDispatchOpen] = useState(false);
   const [dispatchDraft, setDispatchDraft] = useState<DispatchDraft | null>(null);
@@ -234,6 +236,7 @@ const AppContent: React.FC = () => {
         menuOpen={menuOpen}
         setMenuOpen={setMenuOpen}
         onOpenDispatch={openDispatchModal}
+        onOpenProfile={() => setIsProfileOpen(true)}
       />
 
       {/* Focused Single-Row Header */}
@@ -243,6 +246,7 @@ const AppContent: React.FC = () => {
         onToggleMenu={() => setMenuOpen((prev) => !prev)}
         onNavigateTab={handleNavigateTab}
         onOpenDispatch={openDispatchModal}
+        onOpenProfile={() => setIsProfileOpen(true)}
       />
 
       {/* Role-Guarded Workspace Content */}
@@ -415,6 +419,13 @@ const AppContent: React.FC = () => {
         isOpen={isDispatchOpen}
         onClose={closeDispatchModal}
         initialDraft={dispatchDraft}
+      />
+
+      {/* User Profile Modal */}
+      <UserProfileModal
+        isOpen={isProfileOpen}
+        onClose={() => setIsProfileOpen(false)}
+        onNavigateTab={handleNavigateTab}
       />
 
       {/* Clinical Confirmation Notifications */}

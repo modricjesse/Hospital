@@ -17,7 +17,7 @@ import {
 export const EpidemiologyDashboard: React.FC = () => {
   const { jurisdictions, onChainRecords, blockchainEvents } = useHospital();
   const [selectedJurisdiction, setSelectedJurisdiction] = useState<string>(
-    jurisdictions[0]?.jurisdictionId || 'jur-1'
+    jurisdictions[0]?.jurisdictionId || ''
   );
 
   const totalActiveCases =
@@ -125,7 +125,7 @@ export const EpidemiologyDashboard: React.FC = () => {
                 {criticalZones}
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                {selectedZone.name.split(' ')[0]} selected
+                {selectedZone ? `${selectedZone.name.split(' ')[0]} selected` : 'No alerts reported'}
               </span>
             </div>
           </CardContent>
@@ -134,15 +134,17 @@ export const EpidemiologyDashboard: React.FC = () => {
         <Card>
           <CardContent className="p-5">
             <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-              <span>24h Velocity ({selectedZone.name.split(' ')[0]})</span>
+              <span>
+                24h Velocity ({selectedZone ? selectedZone.name.split(' ')[0] : 'Global'})
+              </span>
               <TrendingUp className="h-4 w-4 text-teal-700 dark:text-teal-400" />
             </div>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                {selectedZone.twentyFourHourTrend}
+                {selectedZone ? selectedZone.twentyFourHourTrend : '0%'}
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                {selectedZone.focalPathogen.split(' ')[0]}
+                {selectedZone ? selectedZone.focalPathogen.split(' ')[0] : 'Live baseline'}
               </span>
             </div>
           </CardContent>
@@ -159,17 +161,21 @@ export const EpidemiologyDashboard: React.FC = () => {
                 Search any city or hospital on Earth, center on your live location, and calculate driving routes for urgent care.
               </CardDescription>
             </div>
-            <Badge
-              variant={
-                selectedZone.alertLevel === 'Critical'
-                  ? 'destructive'
-                  : selectedZone.alertLevel === 'Elevated'
-                  ? 'warning'
-                  : 'verified'
-              }
-            >
-              {selectedZone.name} · {selectedZone.alertLevel}
-            </Badge>
+            {selectedZone ? (
+              <Badge
+                variant={
+                  selectedZone.alertLevel === 'Critical'
+                    ? 'destructive'
+                    : selectedZone.alertLevel === 'Elevated'
+                    ? 'warning'
+                    : 'verified'
+                }
+              >
+                {selectedZone.name} · {selectedZone.alertLevel}
+              </Badge>
+            ) : (
+              <Badge variant="verified">Live Global Map · Nominal</Badge>
+            )}
           </div>
         </CardHeader>
         <CardContent className="pt-4">
@@ -208,49 +214,60 @@ export const EpidemiologyDashboard: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {jurisdictions.map((j) => {
-                    const isSelected = j.jurisdictionId === selectedJurisdiction;
-                    return (
-                      <tr
-                        key={j.jurisdictionId}
-                        onClick={() => setSelectedJurisdiction(j.jurisdictionId)}
-                        className={`cursor-pointer transition-colors ${
-                          isSelected
-                            ? 'bg-teal-50/60 dark:bg-teal-950/30'
-                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                        }`}
+                  {jurisdictions.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={5}
+                        className="py-8 px-4 text-center text-xs text-slate-500 dark:text-slate-400"
                       >
-                        <td className="py-3 px-4">
-                          <div className="font-medium text-slate-900 dark:text-slate-100">
-                            {j.name}
-                          </div>
-                          <div className="text-xs text-slate-500 dark:text-slate-400">{j.state}</div>
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-700 dark:text-slate-300">
-                          {j.focalPathogen}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-900 dark:text-slate-100">
-                          {j.activeCases} / {j.thresholdMax}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
-                          {j.twentyFourHourTrend}
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          <Badge
-                            variant={
-                              j.alertLevel === 'Critical'
-                                ? 'destructive'
-                                : j.alertLevel === 'Elevated'
-                                ? 'warning'
-                                : 'verified'
-                            }
-                          >
-                            {j.alertLevel}
-                          </Badge>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                        No communicable disease clusters have been reported yet. Real clinician-confirmed cases appear here automatically.
+                      </td>
+                    </tr>
+                  ) : (
+                    jurisdictions.map((j) => {
+                      const isSelected = j.jurisdictionId === selectedJurisdiction;
+                      return (
+                        <tr
+                          key={j.jurisdictionId}
+                          onClick={() => setSelectedJurisdiction(j.jurisdictionId)}
+                          className={`cursor-pointer transition-colors ${
+                            isSelected
+                              ? 'bg-teal-50/60 dark:bg-teal-950/30'
+                              : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                          }`}
+                        >
+                          <td className="py-3 px-4">
+                            <div className="font-medium text-slate-900 dark:text-slate-100">
+                              {j.name}
+                            </div>
+                            <div className="text-xs text-slate-500 dark:text-slate-400">{j.state}</div>
+                          </td>
+                          <td className="py-3 px-4 text-xs text-slate-700 dark:text-slate-300">
+                            {j.focalPathogen}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-900 dark:text-slate-100">
+                            {j.activeCases} / {j.thresholdMax}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                            {j.twentyFourHourTrend}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <Badge
+                              variant={
+                                j.alertLevel === 'Critical'
+                                  ? 'destructive'
+                                  : j.alertLevel === 'Elevated'
+                                  ? 'warning'
+                                  : 'verified'
+                              }
+                            >
+                              {j.alertLevel}
+                            </Badge>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>

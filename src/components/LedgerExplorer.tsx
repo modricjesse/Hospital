@@ -341,6 +341,19 @@ export const LedgerExplorer: React.FC = () => {
       )}
 
       {/* View 2: Cryptographic Integrity & Tamper Audit */}
+      {view === 'integrity' && !selectedIntake && (
+        <Card>
+          <CardContent className="py-12 text-center space-y-2">
+            <ShieldCheck className="h-8 w-8 text-teal-600 dark:text-teal-400 mx-auto" />
+            <div className="text-sm font-semibold text-slate-900 dark:text-white">
+              No patient intake records sealed yet
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+              Once a patient submits a real symptom intake, its SHA-256 clinical note digest will appear here for live cryptographic verification.
+            </p>
+          </CardContent>
+        </Card>
+      )}
       {view === 'integrity' && selectedIntake && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <Card className="lg:col-span-6">

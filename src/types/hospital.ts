@@ -144,11 +144,11 @@ export interface ConsultationSession {
   endedAt?: number;
   status: 'Waiting' | 'Active' | 'Completed';
   roomToken: string;
-  patientVitals: {
-    temperature: number;
-    spO2: number;
-    heartRate: number;
-    respiratoryRate: number;
+  patientVitals?: {
+    temperature?: number;
+    spO2?: number;
+    heartRate?: number;
+    respiratoryRate?: number;
   };
 }
 

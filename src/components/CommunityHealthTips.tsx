@@ -28,45 +28,10 @@ const TIP_CATEGORIES = [
   'Visit Prep',
 ];
 
-const STARTER_TIPS: CommunityTip[] = [
-  {
-    id: 'starter-1',
-    authorUid: 'community-1',
-    authorName: 'Dr. Clara Henderson',
-    authorRole: 'Doctor',
-    category: 'Visit Prep',
-    title: 'Snap a clear daylight photo before rashes fade',
-    body: 'Skin rashes often change appearance by the time your appointment begins. Taking one sharp photo near a sunlit window helps your doctor compare changes accurately.',
-    helpfulCount: 19,
-    createdAt: Date.now() - 86400000 * 2,
-  },
-  {
-    id: 'starter-2',
-    authorUid: 'community-2',
-    authorName: 'Tunde A.',
-    authorRole: 'Patient',
-    category: 'Sleep & Calm',
-    title: 'Ten minutes of 4-7-8 breathing before evening consults',
-    body: 'Using the Waiting Room breathing reel for just five minutes lowered my resting pulse before my blood pressure check.',
-    helpfulCount: 14,
-    createdAt: Date.now() - 86400000,
-  },
-  {
-    id: 'starter-3',
-    authorUid: 'community-3',
-    authorName: 'Dr. Wei Chen',
-    authorRole: 'Doctor',
-    category: 'Everyday Wellness',
-    title: 'Keep a glass of water next to every prescription bottle',
-    body: 'Taking oral capsules with a full glass of water protects the esophagus and helps you remember doses consistently.',
-    helpfulCount: 23,
-    createdAt: Date.now() - 43200000,
-  },
-];
-
 export const CommunityHealthTips: React.FC = () => {
   const { currentUser, firebaseUser, addToast } = useHospital();
-  const [tips, setTips] = useState<CommunityTip[]>(STARTER_TIPS);
+  const [tips, setTips] = useState<CommunityTip[]>([]);
+  const [isLoadingTips, setIsLoadingTips] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState('All Topics');
   const [newCategory, setNewCategory] = useState('Everyday Wellness');
   const [newTitle, setNewTitle] = useState('');
@@ -77,26 +42,31 @@ export const CommunityHealthTips: React.FC = () => {
   useEffect(() => {
     let active = true;
     const loadTips = async () => {
+      setIsLoadingTips(true);
       try {
         const snap = await getDocs(collection(db, 'communityTips'));
-        if (!active || snap.empty) return;
-        const loaded: CommunityTip[] = snap.docs.map((d) => {
-          const data = d.data() as any;
-          return {
-            id: d.id,
-            authorUid: String(data.authorUid || ''),
-            authorName: String(data.authorName || 'Member'),
-            authorRole: data.authorRole || 'Patient',
-            category: String(data.category || 'Everyday Wellness'),
-            title: String(data.title || ''),
-            body: String(data.body || ''),
-            helpfulCount: Number(data.helpfulCount || 0),
-            createdAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : Date.now(),
-          };
-        });
-        setTips([...loaded, ...STARTER_TIPS].sort((a, b) => b.createdAt - a.createdAt));
+        if (!active) return;
+        const loaded: CommunityTip[] = snap.docs
+          .map((d) => {
+            const data = d.data() as any;
+            return {
+              id: d.id,
+              authorUid: String(data.authorUid || ''),
+              authorName: String(data.authorName || 'Member'),
+              authorRole: data.authorRole || 'Patient',
+              category: String(data.category || 'Everyday Wellness'),
+              title: String(data.title || ''),
+              body: String(data.body || ''),
+              helpfulCount: Number(data.helpfulCount || 0),
+              createdAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : Date.now(),
+            };
+          })
+          .sort((a, b) => b.createdAt - a.createdAt);
+        setTips(loaded);
       } catch {
-        // stay with starter tips cleanly
+        if (active) setTips([]);
+      } finally {
+        if (active) setIsLoadingTips(false);
       }
     };
     loadTips();
@@ -175,7 +145,7 @@ export const CommunityHealthTips: React.FC = () => {
       )
     );
 
-    if (!tip.id.startsWith('starter-') && firebaseUser) {
+    if (firebaseUser) {
       try {
         await updateDoc(doc(db, 'communityTips', tip.id), {
           helpfulCount: tip.helpfulCount + 1,
@@ -291,7 +261,22 @@ export const CommunityHealthTips: React.FC = () => {
         </div>
 
         <div className="space-y-3.5">
-          {visibleTips.map((tip) => {
+          {isLoadingTips ? (
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+              Loading community wellness posts…
+            </div>
+          ) : visibleTips.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 text-center space-y-2">
+              <MessageCircle className="h-7 w-7 text-teal-600 dark:text-teal-400 mx-auto" />
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                No Community Posts Yet
+              </h4>
+              <p className="text-xs text-slate-600 dark:text-slate-400 max-w-sm mx-auto leading-relaxed">
+                Be the first verified member to share a real everyday health tip or wellness question with the Hospi-Chain community.
+              </p>
+            </div>
+          ) : (
+            visibleTips.map((tip) => {
             const isClinician =
               tip.authorRole === 'Doctor' ||
               tip.authorRole === 'Dentist' ||
@@ -354,7 +339,8 @@ export const CommunityHealthTips: React.FC = () => {
                 </div>
               </div>
             );
-          })}
+          })
+          )}
         </div>
       </div>
     </div>

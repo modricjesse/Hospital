@@ -18,28 +18,7 @@ import {
   X,
 } from 'lucide-react';
 
-const TERTIARY_CENTERS = [
-  {
-    name: 'St. Thomas International Biocontainment Center (London)',
-    specialist: 'Dr. Clara Henderson (Infectious Disease Lead)',
-    email: 'transfer.desk@hospichain-network.org',
-  },
-  {
-    name: 'Singapore General Infectious Care Wing (Singapore)',
-    specialist: 'Dr. Wei Chen (Emergency & Critical Care)',
-    email: 'emergency.intake@hospichain-network.org',
-  },
-  {
-    name: 'Johns Hopkins Global Referral Pavilion (Baltimore)',
-    specialist: 'Dr. Samuel Alvarez (Critical Care Medicine)',
-    email: 'referrals@hospichain-network.org',
-  },
-  {
-    name: 'Charité University High-Isolation ICU (Berlin)',
-    specialist: 'Dr. Hannah Weber (Virology & Containment)',
-    email: 'icu.referrals@hospichain-network.org',
-  },
-];
+
 
 const NEXT_STATUS: Record<ReferralStatus, ReferralStatus | null> = {
   Requested: 'Accepted',
@@ -64,15 +43,13 @@ export const HospitalReferralBoard: React.FC<{
   // Referral creation fields
   const [selectedIntakeId, setSelectedIntakeId] = useState('');
   const [patientName, setPatientName] = useState('');
-  const [originWard, setOriginWard] = useState('Central Isolation Triage Unit');
-  const [destinationHospital, setDestinationHospital] = useState(TERTIARY_CENTERS[0].name);
-  const [receivingSpecialist, setReceivingSpecialist] = useState(
-    TERTIARY_CENTERS[0].specialist
-  );
-  const [receivingEmail, setReceivingEmail] = useState(TERTIARY_CENTERS[0].email);
+  const [originWard, setOriginWard] = useState('');
+  const [destinationHospital, setDestinationHospital] = useState('');
+  const [receivingSpecialist, setReceivingSpecialist] = useState('');
+  const [receivingEmail, setReceivingEmail] = useState('');
   const [acuity, setAcuity] = useState<ReferralAcuity>('Critical_ICU');
-  const [ambulanceUnit, setAmbulanceUnit] = useState('EMS-BIO-04 (Negative-Pressure Pod)');
-  const [etaMinutes, setEtaMinutes] = useState(25);
+  const [ambulanceUnit, setAmbulanceUnit] = useState('');
+  const [etaMinutes, setEtaMinutes] = useState(20);
   const [pathogenSuspicion, setPathogenSuspicion] = useState('');
   const [handoverSummary, setHandoverSummary] = useState('');
 
@@ -243,26 +220,23 @@ export const HospitalReferralBoard: React.FC<{
 
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Destination Tertiary Center
+                    Destination Hospital &amp; Receiving Clinician
                   </label>
-                  <select
+                  <input
+                    type="text"
+                    required
                     value={destinationHospital}
-                    onChange={(e) => {
-                      setDestinationHospital(e.target.value);
-                      const found = TERTIARY_CENTERS.find((c) => c.name === e.target.value);
-                      if (found) {
-                        setReceivingSpecialist(found.specialist);
-                        setReceivingEmail(found.email);
-                      }
-                    }}
+                    onChange={(e) => setDestinationHospital(e.target.value)}
+                    placeholder="Receiving hospital or medical center name"
                     className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
-                  >
-                    {TERTIARY_CENTERS.map((c) => (
-                      <option key={c.name} value={c.name}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                  />
+                  <input
+                    type="text"
+                    value={receivingSpecialist}
+                    onChange={(e) => setReceivingSpecialist(e.target.value)}
+                    placeholder="Receiving specialist name"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                  />
                   <input
                     type="email"
                     value={receivingEmail}

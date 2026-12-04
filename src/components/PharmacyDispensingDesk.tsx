@@ -11,12 +11,46 @@ import {
 } from 'lucide-react';
 
 export const PharmacyDispensingDesk: React.FC = () => {
-  const { prescriptions, medicationStock, dispensePrescription, restockMedication } =
-    useHospital();
+  const {
+    prescriptions,
+    medicationStock,
+    dispensePrescription,
+    restockMedication,
+    addMedicationStock,
+  } = useHospital();
 
   const [rxFilter, setRxFilter] = useState<'pending' | 'dispensed' | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [checkedSafetyIds, setCheckedSafetyIds] = useState<Record<string, boolean>>({});
+  const [showAddLot, setShowAddLot] = useState(false);
+  const [medName, setMedName] = useState('');
+  const [medCategory, setMedCategory] = useState<'Antiviral' | 'Antibiotic' | 'Supportive Care' | 'Prophylaxis'>('Antiviral');
+  const [lotNumber, setLotNumber] = useState('');
+  const [expiryDate, setExpiryDate] = useState('');
+  const [unitsAvailable, setUnitsAvailable] = useState(10);
+  const [reorderThreshold, setReorderThreshold] = useState(5);
+  const [dosageUnit, setDosageUnit] = useState('packs');
+  const [stewardshipNote, setStewardshipNote] = useState('');
+
+  const handleAddLot = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!medName.trim() || !lotNumber.trim() || !expiryDate) return;
+    addMedicationStock({
+      medicationName: medName,
+      category: medCategory,
+      lotNumber,
+      expiryDate,
+      unitsAvailable,
+      reorderThreshold,
+      dosageUnit,
+      stewardshipNote,
+    });
+    setMedName('');
+    setLotNumber('');
+    setExpiryDate('');
+    setStewardshipNote('');
+    setShowAddLot(false);
+  };
 
   const filteredRx = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -229,20 +263,101 @@ export const PharmacyDispensingDesk: React.FC = () => {
 
       {/* Antimicrobial Formulary Inventory Table */}
       <section className="space-y-3">
-        <div>
-          <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-            Antimicrobial & Isolation Formulary Inventory
-          </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Controlled lot tracking, expiry dates, and stewardship guidance
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+              Antimicrobial &amp; Isolation Formulary Inventory
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Controlled lot tracking, expiry dates, and stewardship guidance
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            onClick={() => setShowAddLot((prev) => !prev)}
+          >
+            <PackagePlus className="h-3.5 w-3.5" />
+            <span>{showAddLot ? 'Close Form' : 'Log Medication Lot'}</span>
+          </Button>
         </div>
+
+        {showAddLot && (
+          <form
+            onSubmit={handleAddLot}
+            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+          >
+            <input
+              type="text"
+              required
+              value={medName}
+              onChange={(e) => setMedName(e.target.value)}
+              placeholder="Medication name & strength"
+              className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+            />
+            <select
+              value={medCategory}
+              onChange={(e) =>
+                setMedCategory(
+                  e.target.value as 'Antiviral' | 'Antibiotic' | 'Supportive Care' | 'Prophylaxis'
+                )
+              }
+              className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+            >
+              <option value="Antiviral">Antiviral</option>
+              <option value="Antibiotic">Antibiotic</option>
+              <option value="Supportive Care">Supportive Care</option>
+              <option value="Prophylaxis">Prophylaxis</option>
+            </select>
+            <input
+              type="text"
+              required
+              value={lotNumber}
+              onChange={(e) => setLotNumber(e.target.value)}
+              placeholder="Batch / Lot number"
+              className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+            />
+            <input
+              type="date"
+              required
+              value={expiryDate}
+              onChange={(e) => setExpiryDate(e.target.value)}
+              className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+            />
+            <input
+              type="number"
+              min={0}
+              value={unitsAvailable}
+              onChange={(e) => setUnitsAvailable(Number(e.target.value))}
+              placeholder="Units on hand"
+              className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+            />
+            <input
+              type="text"
+              value={dosageUnit}
+              onChange={(e) => setDosageUnit(e.target.value)}
+              placeholder="Unit (packs, vials, boxes)"
+              className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+            />
+            <input
+              type="text"
+              value={stewardshipNote}
+              onChange={(e) => setStewardshipNote(e.target.value)}
+              placeholder="Clinical stewardship note"
+              className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+            />
+            <Button type="submit" variant="primary" size="sm">
+              Save Real Lot
+            </Button>
+          </form>
+        )}
 
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
-                <th className="py-3 px-4">Medication & Stewardship Note</th>
+                <th className="py-3 px-4">Medication &amp; Stewardship Note</th>
                 <th className="py-3 px-4">Lot / Expiry</th>
                 <th className="py-3 px-4 text-right">Stock</th>
                 <th className="py-3 px-4">Status</th>
@@ -250,7 +365,14 @@ export const PharmacyDispensingDesk: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
-              {medicationStock.map((item) => {
+              {medicationStock.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 px-4 text-center text-slate-500 dark:text-slate-400">
+                    No pharmacy inventory lots logged yet. Click &ldquo;Log Medication Lot&rdquo; to record real hospital stock.
+                  </td>
+                </tr>
+              ) : (
+                medicationStock.map((item) => {
                 const isLow = item.unitsAvailable <= item.reorderThreshold;
                 return (
                   <tr
@@ -296,7 +418,8 @@ export const PharmacyDispensingDesk: React.FC = () => {
                     </td>
                   </tr>
                 );
-              })}
+              })
+              )}
             </tbody>
           </table>
         </div>

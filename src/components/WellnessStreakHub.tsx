@@ -75,15 +75,22 @@ export const WellnessStreakHub: React.FC = () => {
   const { firebaseUser, addToast } = useHospital();
   const todayKey = getTodayKey();
 
-  const [waterGlasses, setWaterGlasses] = useState(5);
-  const [movementMins, setMovementMins] = useState(25);
-  const [sleepHours, setSleepHours] = useState(7.5);
-  const [calmMinutes, setCalmMinutes] = useState(10);
+  const [waterGlasses, setWaterGlasses] = useState(0);
+  const [movementMins, setMovementMins] = useState(0);
+  const [sleepHours, setSleepHours] = useState(0);
+  const [calmMinutes, setCalmMinutes] = useState(0);
   const [mood, setMood] = useState<WellnessCheckinEntry['mood']>('Calm');
-  const [historyKeys, setHistoryKeys] = useState<string[]>([todayKey]);
+  const [historyKeys, setHistoryKeys] = useState<string[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [savedToday, setSavedToday] = useState(false);
-  const [savedArticles, setSavedArticles] = useState<Set<string>>(() => new Set(['lib-1']));
+  const [savedArticles, setSavedArticles] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem('hospichain_saved_articles');
+      return raw ? new Set(JSON.parse(raw)) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
 
   useEffect(() => {
     if (!firebaseUser) return;
@@ -100,10 +107,10 @@ export const WellnessStreakHub: React.FC = () => {
           if (typeof data.dateKey === 'string') {
             dates.push(data.dateKey);
             if (data.dateKey === todayKey) {
-              setWaterGlasses(Number(data.waterGlasses ?? 5));
-              setMovementMins(Number(data.movementMins ?? 25));
-              setSleepHours(Number(data.sleepHours ?? 7.5));
-              setCalmMinutes(Number(data.calmMinutes ?? 10));
+              setWaterGlasses(Number(data.waterGlasses ?? 0));
+              setMovementMins(Number(data.movementMins ?? 0));
+              setSleepHours(Number(data.sleepHours ?? 0));
+              setCalmMinutes(Number(data.calmMinutes ?? 0));
               if (MOODS.includes(data.mood)) setMood(data.mood);
               setSavedToday(true);
             }
@@ -113,7 +120,7 @@ export const WellnessStreakHub: React.FC = () => {
           setHistoryKeys(Array.from(new Set(dates)).sort());
         }
       } catch {
-        // fallback cleanly
+        // leave empty if none loaded
       }
     };
     loadCheckins();
@@ -123,43 +130,49 @@ export const WellnessStreakHub: React.FC = () => {
   }, [firebaseUser, todayKey]);
 
   const handleSaveToday = async () => {
+    if (!firebaseUser) {
+      addToast({
+        type: 'warning',
+        title: 'Sign In Required',
+        message: 'Please sign in to save your wellness check-in.',
+      });
+      return;
+    }
     setIsSaving(true);
     try {
-      if (firebaseUser) {
-        const docId = `${firebaseUser.uid}_${todayKey}`.replace(/[^a-zA-Z0-9_-]/g, '_');
-        await setDoc(doc(db, 'wellnessCheckins', docId), {
-          userId: firebaseUser.uid,
-          dateKey: todayKey,
-          waterGlasses,
-          movementMins,
-          sleepHours,
-          calmMinutes,
-          mood,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
+      const docId = `${firebaseUser.uid}_${todayKey}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+      await setDoc(doc(db, 'wellnessCheckins', docId), {
+        userId: firebaseUser.uid,
+        dateKey: todayKey,
+        waterGlasses,
+        movementMins,
+        sleepHours,
+        calmMinutes,
+        mood,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
       setSavedToday(true);
       setHistoryKeys((prev) => Array.from(new Set([...prev, todayKey])).sort());
       addToast({
         type: 'success',
         title: 'Daily Wellness Logged',
-        message: 'Great job! Your daily wellness check-in has been added to your streak.',
+        message: 'Your real daily wellness check-in has been saved to your account.',
       });
-    } catch {
-      setSavedToday(true);
-      setHistoryKeys((prev) => Array.from(new Set([...prev, todayKey])).sort());
+    } catch (err) {
+      console.error('Failed to save wellness check-in:', err);
       addToast({
-        type: 'success',
-        title: 'Daily Check-In Recorded',
-        message: 'Your wellness check-in is saved for today.',
+        type: 'error',
+        title: 'Could Not Save Check-In',
+        message: 'Please check your connection and try saving again.',
       });
     } finally {
       setIsSaving(false);
     }
   };
 
-  const streakDays = Math.max(1, historyKeys.length);
+  // Real count of saved check-in days (0 when none logged yet)
+  const streakDays = historyKeys.length;
 
   // Build 7-day rolling calendar strip
   const last7Days = Array.from({ length: 7 }, (_, i) => {
@@ -177,6 +190,11 @@ export const WellnessStreakHub: React.FC = () => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      try {
+        localStorage.setItem('hospichain_saved_articles', JSON.stringify(Array.from(next)));
+      } catch {
+        // ignore storage quota errors
+      }
       return next;
     });
   };

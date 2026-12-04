@@ -93,12 +93,7 @@ export const WebRtcConsultationModal: React.FC<WebRtcConsultationModalProps> = (
     return `${m}:${s}`;
   };
 
-  const patientVitals = activeSession?.patientVitals || {
-    temperature: 39.2,
-    spO2: 96,
-    heartRate: 98,
-    respiratoryRate: 22,
-  };
+  const patientVitals = activeSession?.patientVitals;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-3 sm:p-6">
@@ -160,7 +155,7 @@ export const WebRtcConsultationModal: React.FC<WebRtcConsultationModalProps> = (
                     <div className="font-semibold text-white text-sm">
                       {currentUser.role === 'Doctor'
                         ? activeSession?.patientName || 'Active Patient'
-                        : activeSession?.doctorName || 'Dr. Maya Lin'}
+                        : activeSession?.doctorName || 'Attending Clinician'}
                     </div>
                     <div className="text-xs text-slate-400 mt-0.5">
                       {currentUser.role === 'Doctor'
@@ -267,9 +262,17 @@ export const WebRtcConsultationModal: React.FC<WebRtcConsultationModalProps> = (
                     <span>Temperature</span>
                   </span>
                   <div className="text-lg font-semibold text-slate-900 dark:text-white font-mono tabular-nums mt-1">
-                    {patientVitals.temperature.toFixed(1)} °C
+                    {typeof patientVitals?.temperature === 'number'
+                      ? `${patientVitals.temperature.toFixed(1)} °C`
+                      : '—'}
                   </div>
-                  <span className="text-[11px] text-red-600 dark:text-red-400">Febrile</span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {typeof patientVitals?.temperature === 'number'
+                      ? patientVitals.temperature >= 38
+                        ? 'Febrile'
+                        : 'Normal range'
+                      : 'Not recorded'}
+                  </span>
                 </div>
 
                 <div className="bg-slate-50 dark:bg-slate-950 p-3 rounded-lg border border-slate-200/70 dark:border-slate-800">
@@ -278,17 +281,23 @@ export const WebRtcConsultationModal: React.FC<WebRtcConsultationModalProps> = (
                     <span>Heart Rate</span>
                   </span>
                   <div className="text-lg font-semibold text-slate-900 dark:text-white font-mono tabular-nums mt-1">
-                    {patientVitals.heartRate} bpm
+                    {typeof patientVitals?.heartRate === 'number'
+                      ? `${patientVitals.heartRate} bpm`
+                      : '—'}
                   </div>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">Sinus rhythm</span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {typeof patientVitals?.heartRate === 'number' ? 'Recorded' : 'Not recorded'}
+                  </span>
                 </div>
 
                 <div className="bg-slate-50 dark:bg-slate-950 p-3 rounded-lg border border-slate-200/70 dark:border-slate-800">
                   <span className="text-slate-500 dark:text-slate-400 text-[11px]">SpO2</span>
                   <div className="text-lg font-semibold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums mt-1">
-                    {patientVitals.spO2}%
+                    {typeof patientVitals?.spO2 === 'number' ? `${patientVitals.spO2}%` : '—'}
                   </div>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">Room air</span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {typeof patientVitals?.spO2 === 'number' ? 'Room air' : 'Not recorded'}
+                  </span>
                 </div>
 
                 <div className="bg-slate-50 dark:bg-slate-950 p-3 rounded-lg border border-slate-200/70 dark:border-slate-800">
@@ -297,9 +306,15 @@ export const WebRtcConsultationModal: React.FC<WebRtcConsultationModalProps> = (
                     <span>Resp. Rate</span>
                   </span>
                   <div className="text-lg font-semibold text-slate-900 dark:text-white font-mono tabular-nums mt-1">
-                    {patientVitals.respiratoryRate}/min
+                    {typeof patientVitals?.respiratoryRate === 'number'
+                      ? `${patientVitals.respiratoryRate}/min`
+                      : '—'}
                   </div>
-                  <span className="text-[11px] text-amber-600 dark:text-amber-400">Elevated</span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {typeof patientVitals?.respiratoryRate === 'number'
+                      ? 'Recorded'
+                      : 'Not recorded'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -309,9 +324,9 @@ export const WebRtcConsultationModal: React.FC<WebRtcConsultationModalProps> = (
                 Consultation Observations
               </div>
               <textarea
-                defaultValue="Visual inspection indicates facial edema and early papular lesions across extremities. Patient confirms sudden fever onset following regional exposure. Recommend isolation protocol."
+                defaultValue=""
                 className="w-full flex-1 min-h-[120px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-teal-600/25 resize-none leading-relaxed"
-                placeholder="Record observations during consultation..."
+                placeholder="Record live clinical observations during this consultation..."
               />
               <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">
                 Held in encrypted session memory until diagnosis is finalized.

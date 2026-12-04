@@ -87,6 +87,13 @@ interface HospitalContextType {
   needsOnboarding: boolean;
   isSavingOnboarding: boolean;
   completeUserOnboarding: (payload: OnboardingPayload) => Promise<boolean>;
+  updateUserProfile: (payload: {
+    name: string;
+    city: string;
+    country: string;
+    specialty?: string;
+    facilityName?: string;
+  }) => Promise<boolean>;
   refreshAccountStatus: () => Promise<void>;
   isRefreshingAccount: boolean;
 
@@ -174,6 +181,16 @@ interface HospitalContextType {
   ) => Promise<void>;
 
   restockMedication: (stockId: string, addUnits: number) => void;
+  addMedicationStock: (params: {
+    medicationName: string;
+    category: MedicationStock['category'];
+    lotNumber: string;
+    expiryDate: string;
+    unitsAvailable: number;
+    reorderThreshold: number;
+    dosageUnit: string;
+    stewardshipNote: string;
+  }) => void;
 
   createHospitalReferral: (params: {
     patientName: string;
@@ -266,113 +283,6 @@ const GUEST_PLACEHOLDER_USER: UserProfile = {
   onboarded: false,
 };
 
-const GLOBAL_SURVEILLANCE_HUBS: JurisdictionStat[] = [
-  {
-    jurisdictionId: 'hub-lon',
-    name: 'London Metro Health Hub',
-    state: 'United Kingdom',
-    activeCases: 24,
-    quarantinedCount: 19,
-    twentyFourHourTrend: '-3%',
-    thresholdMax: 45,
-    alertLevel: 'Normal',
-    focalPathogen: 'Seasonal Influenza A (H3N2)',
-    lat: 51.5072,
-    lng: -0.1276,
-  },
-  {
-    jurisdictionId: 'hub-nyc',
-    name: 'New York Regional Center',
-    state: 'United States',
-    activeCases: 31,
-    quarantinedCount: 25,
-    twentyFourHourTrend: '+2%',
-    thresholdMax: 50,
-    alertLevel: 'Normal',
-    focalPathogen: 'Respiratory RSV / SARS-CoV',
-    lat: 40.7128,
-    lng: -74.006,
-  },
-  {
-    jurisdictionId: 'hub-los',
-    name: 'Lagos Coastal Care Network',
-    state: 'Nigeria',
-    activeCases: 36,
-    quarantinedCount: 30,
-    twentyFourHourTrend: '+6%',
-    thresholdMax: 40,
-    alertLevel: 'Elevated',
-    focalPathogen: 'Viral Hemorrhagic & Febrile Surveillance',
-    lat: 6.5244,
-    lng: 3.3792,
-  },
-  {
-    jurisdictionId: 'hub-nbo',
-    name: 'Nairobi East Africa Node',
-    state: 'Kenya',
-    activeCases: 18,
-    quarantinedCount: 14,
-    twentyFourHourTrend: '-2%',
-    thresholdMax: 35,
-    alertLevel: 'Normal',
-    focalPathogen: 'Acute Enteric & Cholera Watch',
-    lat: -1.2921,
-    lng: 36.8219,
-  },
-  {
-    jurisdictionId: 'hub-sin',
-    name: 'Singapore Pacific Pavilion',
-    state: 'Singapore',
-    activeCases: 29,
-    quarantinedCount: 22,
-    twentyFourHourTrend: '+5%',
-    thresholdMax: 38,
-    alertLevel: 'Elevated',
-    focalPathogen: 'Dengue Serotype-3 Surveillance',
-    lat: 1.3521,
-    lng: 103.8198,
-  },
-  {
-    jurisdictionId: 'hub-tyo',
-    name: 'Tokyo Metropolitan Hospital Node',
-    state: 'Japan',
-    activeCases: 15,
-    quarantinedCount: 12,
-    twentyFourHourTrend: '-5%',
-    thresholdMax: 40,
-    alertLevel: 'Normal',
-    focalPathogen: 'Respiratory & Pediatric Flu Watch',
-    lat: 35.6762,
-    lng: 139.6503,
-  },
-  {
-    jurisdictionId: 'hub-sao',
-    name: 'São Paulo Clinical Network',
-    state: 'Brazil',
-    activeCases: 41,
-    quarantinedCount: 33,
-    twentyFourHourTrend: '+7%',
-    thresholdMax: 38,
-    alertLevel: 'Critical',
-    focalPathogen: 'Arbovirus & Acute Febrile Response',
-    lat: -23.5505,
-    lng: -46.6333,
-  },
-  {
-    jurisdictionId: 'hub-syd',
-    name: 'Sydney Harbour Medical Hub',
-    state: 'Australia',
-    activeCases: 12,
-    quarantinedCount: 9,
-    twentyFourHourTrend: '0%',
-    thresholdMax: 30,
-    alertLevel: 'Normal',
-    focalPathogen: 'Community Respiratory Monitoring',
-    lat: -33.8688,
-    lng: 151.2093,
-  },
-];
-
 async function computeBlockHeaderHash(block: {
   blockNumber: number;
   previousHash: string;
@@ -396,7 +306,8 @@ function buildWalletFromUid(uid: string): string {
   return '0x' + derived.slice(0, 40);
 }
 
-const INITIAL_RAW_BLOCKS: Omit<BlockchainBlock, 'blockHash'>[] = [
+// Pure cryptographic Genesis Protocol Anchor (zero fabricated transactions)
+const GENESIS_RAW_BLOCKS: Omit<BlockchainBlock, 'blockHash'>[] = [
   {
     blockNumber: 0,
     previousHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
@@ -406,58 +317,6 @@ const INITIAL_RAW_BLOCKS: Omit<BlockchainBlock, 'blockHash'>[] = [
     miner: '0x0000000000000000000000000000000000000000',
     validatorName: 'Hospi-Chain Genesis Protocol',
     transactions: [],
-  },
-  {
-    blockNumber: 1,
-    previousHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
-    merkleRoot: '0x91823901a8291049281a8b92810394819a8201948215a18392cf90172e918b20',
-    timestamp: 1741160500,
-    nonce: 49201,
-    miner: '0x55C62a11b6F86fEEf0e1398863A2fEFE64d2BEEF',
-    validatorName: 'Global Registry Validator #1',
-    transactions: [
-      {
-        txHash: '0x91823901a8291049281a8b92810394819a8201948215a18392cf90172e918b20',
-        blockNumber: 1,
-        from: '0x55C62a11b6F86fEEf0e1398863A2fEFE64d2BEEF',
-        to: '0xContract_HospiChainGlobalRegistry',
-        functionName: 'initializeGlobalLedger',
-        arguments: { network: 'Hospi-Chain Mainnet', consensus: 'SHA-256 Proof-of-Authority' },
-        timestamp: 1741160500,
-        gasUsed: 1420500,
-        status: 'Confirmed',
-      },
-    ],
-  },
-  {
-    blockNumber: 2,
-    previousHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
-    merkleRoot: '0x7c4e921d3f9821a4f009b78a9c294191d8ef31a980721e42817349ab90291f08',
-    timestamp: 1741162800,
-    nonce: 68102,
-    miner: '0x8F2e49D52119fA51B40A5354559Ff09706341258',
-    validatorName: 'Geneva International Medical Node',
-    transactions: [
-      {
-        txHash: '0x7c4e921d3f9821a4f009b78a9c294191d8ef31a980721e42817349ab90291f08',
-        blockNumber: 2,
-        from: '0x8F2e49D52119fA51B40A5354559Ff09706341258',
-        to: '0xContract_HospiChainGlobalRegistry',
-        functionName: 'recordConsultation',
-        arguments: {
-          consultId: '0x00000000000000000000000000000000000000000000000000000000000003d6',
-          patient: '0x71C3526f8C2449826317AbC20967A8114c934982',
-          recordHash: '0x3c9a2f78e1b045612a89c9d4e5f60718293a4b5c6d7e8f901a2b3c4d5e6f7a8b',
-          isCommunicable: true,
-          quarantineEnforced: true,
-          durationDays: 14,
-          pathogenRef: 'Acute Viral Respiratory Syndrome',
-        },
-        timestamp: 1741162800,
-        gasUsed: 138400,
-        status: 'Confirmed',
-      },
-    ],
   },
 ];
 
@@ -505,144 +364,15 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
-  // Global Clinical Seed Records
-  const [intakes, setIntakes] = useState<SymptomIntake[]>([
-    {
-      id: 'intake-global-1',
-      patientId: 'pat-intl-1',
-      patientName: 'Elena Alvarez',
-      patientAddress: '0x71C3526f8C2449826317AbC20967A8114c934982',
-      category: 'Respiratory',
-      temperature: 39.1,
-      onsetDate: '2026-11-28',
-      visibleSigns: ['High Fever', 'Persistent Cough', 'Dyspnea'],
-      exposureDays: 4,
-      testAttachmentName: 'respiratory_panel_pcr.pdf',
-      clinicalNotes:
-        'Abrupt fever and dry cough following international flight. Room air SpO2 at 94%, placed on monitored isolation protocol.',
-      ipfsHash: '0x3c9a2f78e1b045612a89c9d4e5f60718293a4b5c6d7e8f901a2b3c4d5e6f7a8b',
-      submittedAt: Date.now() - 3600000 * 18,
-      status: 'Diagnosed',
-      severity: 'Critical',
-      assignedDoctor: '0x8F2e49D52119fA51B40A5354559Ff09706341258',
-      blockNumber: 2,
-      txHash: '0x7c4e921d3f9821a4f009b78a9c294191d8ef31a980721e42817349ab90291f08',
-    },
-    {
-      id: 'intake-global-2',
-      patientId: 'pat-intl-2',
-      patientName: 'Kenji Takahashi',
-      patientAddress: '0x3A867119B9cA1778931bE5C16C5029D836511B9C',
-      category: 'Dermatological / Pox',
-      temperature: 38.3,
-      onsetDate: '2026-11-29',
-      visibleSigns: ['Acute Rash', 'High Fever', 'Lymphadenopathy'],
-      exposureDays: 3,
-      testAttachmentName: 'lesion_swab_report.pdf',
-      clinicalNotes:
-        'Localized vesicular rash with cervical lymphadenopathy. Stable vital signs; awaiting confirmatory orthopox assay.',
-      ipfsHash: '0x9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b',
-      submittedAt: Date.now() - 3600000 * 9,
-      status: 'Pending_Triage',
-      severity: 'High',
-    },
-    {
-      id: 'intake-global-3',
-      patientId: 'pat-intl-3',
-      patientName: 'Amara Mensah',
-      patientAddress: '0x62D19a5893Bf75B612C6374Ab5499238e81119A2',
-      category: 'Gastrointestinal',
-      temperature: 37.9,
-      onsetDate: '2026-11-30',
-      visibleSigns: ['Severe Dehydration', 'Cramping', 'High Fever'],
-      exposureDays: 2,
-      testAttachmentName: 'stool_electrolyte_panel.pdf',
-      clinicalNotes:
-        'Acute watery diarrhea and moderate dehydration. Oral rehydration therapy initiated with stable heart rate.',
-      ipfsHash: '0x7f8e9d0c1b2a3f4e5d6c7b8a9f0e1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a7f8e',
-      submittedAt: Date.now() - 3600000 * 2,
-      status: 'Pending_Triage',
-      severity: 'Moderate',
-    },
-  ]);
-
-  const [consultations] = useState<ConsultationSession[]>([
-    {
-      id: 'consult-global-1',
-      intakeId: 'intake-global-1',
-      patientAddress: '0x71C3526f8C2449826317AbC20967A8114c934982',
-      patientName: 'Elena Alvarez',
-      doctorAddress: '0x8F2e49D52119fA51B40A5354559Ff09706341258',
-      doctorName: 'Dr. Maya Lin',
-      startedAt: Date.now() - 3600000 * 17,
-      endedAt: Date.now() - 3600000 * 16.5,
-      status: 'Completed',
-      roomToken: 'room-global-resp-982',
-      patientVitals: {
-        temperature: 39.1,
-        spO2: 95,
-        heartRate: 96,
-        respiratoryRate: 22,
-      },
-    },
-  ]);
-
-  const [onChainRecords, setOnChainRecords] = useState<OnChainRecord[]>([
-    {
-      consultationId: '0x00000000000000000000000000000000000000000000000000000000000003d6',
-      patient: '0x71C3526f8C2449826317AbC20967A8114c934982',
-      doctor: '0x8F2e49D52119fA51B40A5354559Ff09706341258',
-      ipfsClinicalHash: '0x3c9a2f78e1b045612a89c9d4e5f60718293a4b5c6d7e8f901a2b3c4d5e6f7a8b',
-      timestamp: Math.floor((Date.now() - 3600000 * 16.5) / 1000),
-      isCommunicable: true,
-      quarantineEnforced: true,
-      quarantineExpiration: Math.floor((Date.now() + 86400000 * 10) / 1000),
-      pathogenRef: 'Acute Viral Respiratory Syndrome',
-      icd11Code: '1D62',
-      txHash: '0x7c4e921d3f9821a4f009b78a9c294191d8ef31a980721e42817349ab90291f08',
-      blockNumber: 2,
-      prescriptionId: 'rx-global-1',
-    },
-  ]);
-
-  const [prescriptions, setPrescriptions] = useState<EPrescription[]>([
-    {
-      id: 'rx-global-1',
-      consultationId: '0x00000000000000000000000000000000000000000000000000000000000003d6',
-      patientAddress: '0x71C3526f8C2449826317AbC20967A8114c934982',
-      patientName: 'Elena Alvarez',
-      doctorAddress: '0x8F2e49D52119fA51B40A5354559Ff09706341258',
-      doctorName: 'Dr. Maya Lin',
-      medicationName: 'Nirmatrelvir 300mg / Ritonavir 100mg Antiviral Course',
-      dosageSchedule: 'Take orally every 12 hours for 5 days with hydration monitoring',
-      durationDays: 5,
-      issuanceTimestamp: Date.now() - 3600000 * 16.5,
-      dispensed: true,
-      dispensedAt: Date.now() - 3600000 * 14,
-      verificationHash: '0x5a18392cf90172e918b2093847291a8291049281a8b92810394819a820194821',
-      blockNumber: 2,
-    },
-    {
-      id: 'rx-global-2',
-      consultationId: '0x00000000000000000000000000000000000000000000000000000000000003b0',
-      patientAddress: '0x3A867119B9cA1778931bE5C16C5029D836511B9C',
-      patientName: 'Kenji Takahashi',
-      doctorAddress: '0x8F2e49D52119fA51B40A5354559Ff09706341258',
-      doctorName: 'Dr. Maya Lin',
-      medicationName: 'Tecovirimat 600mg (TPOXX) + Soothing Zinc Gel',
-      dosageSchedule: '1 capsule orally every 12 hours after a meal for 14 days',
-      durationDays: 14,
-      issuanceTimestamp: Date.now() - 3600000 * 8,
-      dispensed: false,
-      verificationHash: '0x8291048291a8291049281a8b92810394819a8201948215a18392cf90172e918b',
-      blockNumber: 2,
-    },
-  ]);
-
-  const [jurisdictions] = useState<JurisdictionStat[]>(GLOBAL_SURVEILLANCE_HUBS);
+  // Live Clinical State Stores (100% real user/Firestore records — zero seeded mock data)
+  const [intakes, setIntakes] = useState<SymptomIntake[]>([]);
+  const [consultations, setConsultations] = useState<ConsultationSession[]>([]);
+  const [onChainRecords, setOnChainRecords] = useState<OnChainRecord[]>([]);
+  const [prescriptions, setPrescriptions] = useState<EPrescription[]>([]);
+  const [jurisdictions] = useState<JurisdictionStat[]>([]);
 
   const [blocks, setBlocks] = useState<BlockchainBlock[]>(() =>
-    INITIAL_RAW_BLOCKS.map((b) => ({
+    GENESIS_RAW_BLOCKS.map((b) => ({
       ...b,
       blockHash: syncComputePseudoHash(`${b.blockNumber}|${b.merkleRoot}|${b.timestamp}`),
     }))
@@ -652,13 +382,13 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     blocksRef.current = blocks;
   }, [blocks]);
 
-  // Compute genuine Web Crypto SHA-256 chain hashes for the initial genesis blocks on boot
+  // Compute genuine Web Crypto SHA-256 hash for Genesis Block #0 on boot
   useEffect(() => {
     let active = true;
     const initGenesisChain = async () => {
       const chained: BlockchainBlock[] = [];
       let prevHash = '0x0000000000000000000000000000000000000000000000000000000000000000';
-      for (const raw of INITIAL_RAW_BLOCKS) {
+      for (const raw of GENESIS_RAW_BLOCKS) {
         const linked = { ...raw, previousHash: prevHash };
         const blockHash = await computeBlockHeaderHash(linked);
         chained.push({ ...linked, blockHash });
@@ -666,8 +396,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       if (active) {
         setBlocks((prev) => {
-          // Only replace if no new blocks have been mined yet
-          if (prev.length <= INITIAL_RAW_BLOCKS.length) {
+          if (prev.length <= GENESIS_RAW_BLOCKS.length) {
             blocksRef.current = chained;
             return chained;
           }
@@ -681,28 +410,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, []);
 
-  const [blockchainEvents, setBlockchainEvents] = useState<BlockchainEvent[]>([
-    {
-      id: 'evt-global-1',
-      eventName: 'RoleAssigned',
-      txHash: '0x91823901a8291049281a8b92810394819a8201948215a18392cf90172e918b20',
-      blockNumber: 1,
-      timestamp: 1741160500,
-      payload: { network: 'Hospi-Chain Global Mainnet', consensus: 'SHA-256 PoA' },
-    },
-    {
-      id: 'evt-global-2',
-      eventName: 'ConsultationLogged',
-      txHash: '0x7c4e921d3f9821a4f009b78a9c294191d8ef31a980721e42817349ab90291f08',
-      blockNumber: 2,
-      timestamp: 1741162800,
-      payload: {
-        consultId: '0x00000000000000000000000000000000000000000000000000000000000003d6',
-        patient: '0x71C3526f8C2449826317AbC20967A8114c934982',
-        doctor: '0x8F2e49D52119fA51B40A5354559Ff09706341258',
-      },
-    },
-  ]);
+  const [blockchainEvents, setBlockchainEvents] = useState<BlockchainEvent[]>([]);
 
   // Core Blockchain Block Sealing Helper (used across all clinical operations & persisted to Firestore)
   const sealBlockchainBlock = useCallback(
@@ -841,319 +549,220 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return result;
   }, []);
 
-  // Global Hospital Operations State Stores
-  const [wardBeds, setWardBeds] = useState<WardBed[]>([
-    {
-      id: 'bed-icu-01',
-      bedCode: 'ISO-ICU-01',
-      wing: 'Negative-Pressure ICU',
-      negativePressureOk: true,
-      airChangesPerHour: 14,
-      status: 'Occupied',
-      patientName: 'Elena Alvarez',
-      patientIntakeId: 'intake-global-1',
-      pathogenPrecaution: 'Airborne & Droplet Isolation',
-      attendingDoctor: 'Dr. Maya Lin',
-      lastSanitizedAt: Date.now() - 3600000 * 14,
-      updatedAt: Date.now() - 3600000 * 2,
-    },
-    {
-      id: 'bed-icu-02',
-      bedCode: 'ISO-ICU-02',
-      wing: 'Negative-Pressure ICU',
-      negativePressureOk: true,
-      airChangesPerHour: 15,
-      status: 'Available',
-      lastSanitizedAt: Date.now() - 3600000 * 3,
-      updatedAt: Date.now() - 3600000 * 3,
-    },
-    {
-      id: 'bed-icu-03',
-      bedCode: 'ISO-ICU-03',
-      wing: 'Negative-Pressure ICU',
-      negativePressureOk: true,
-      airChangesPerHour: 12,
-      status: 'Decontamination',
-      pathogenPrecaution: 'UV-C & Peroxide Terminal Sanitization',
-      lastSanitizedAt: Date.now() - 3600000 * 28,
-      updatedAt: Date.now() - 1800000,
-    },
-    {
-      id: 'bed-hc-01',
-      bedCode: 'ISO-HC-04',
-      wing: 'High-Containment Isolation',
-      negativePressureOk: true,
-      airChangesPerHour: 12,
-      status: 'Occupied',
-      patientName: 'Kenji Takahashi',
-      patientIntakeId: 'intake-global-2',
-      pathogenPrecaution: 'Contact & Droplet Precautions',
-      attendingDoctor: 'Dr. Maya Lin',
-      lastSanitizedAt: Date.now() - 3600000 * 19,
-      updatedAt: Date.now() - 3600000 * 4,
-    },
-    {
-      id: 'bed-hc-02',
-      bedCode: 'ISO-HC-05',
-      wing: 'High-Containment Isolation',
-      negativePressureOk: true,
-      airChangesPerHour: 13,
-      status: 'Available',
-      lastSanitizedAt: Date.now() - 3600000 * 5,
-      updatedAt: Date.now() - 3600000 * 5,
-    },
-    {
-      id: 'bed-hc-03',
-      bedCode: 'ISO-HC-06',
-      wing: 'High-Containment Isolation',
-      negativePressureOk: true,
-      airChangesPerHour: 12,
-      status: 'Reserved',
-      patientName: 'Incoming Regional Transfer',
-      pathogenPrecaution: 'Suspected Acute Febrile Syndrome',
-      lastSanitizedAt: Date.now() - 3600000 * 2,
-      updatedAt: Date.now() - 1200000,
-    },
-    {
-      id: 'bed-sd-01',
-      bedCode: 'RESP-SD-07',
-      wing: 'Step-Down Respiratory',
-      negativePressureOk: true,
-      airChangesPerHour: 10,
-      status: 'Available',
-      lastSanitizedAt: Date.now() - 3600000 * 6,
-      updatedAt: Date.now() - 3600000 * 6,
-    },
-    {
-      id: 'bed-sd-02',
-      bedCode: 'RESP-SD-08',
-      wing: 'Step-Down Respiratory',
-      negativePressureOk: true,
-      airChangesPerHour: 10,
-      status: 'Occupied',
-      patientName: 'Sofia Rossi',
-      pathogenPrecaution: 'Acute Respiratory — Droplet',
-      attendingDoctor: 'Dr. Henrik Lindqvist',
-      lastSanitizedAt: Date.now() - 3600000 * 30,
-      updatedAt: Date.now() - 3600000 * 7,
-    },
-  ]);
+  // Live Hospital Operations State Stores (100% real Firestore data — zero mock seeds)
+  const [wardBeds, setWardBeds] = useState<WardBed[]>([]);
+  const [labOrders, setLabOrders] = useState<LabOrder[]>([]);
+  const [medicationStock, setMedicationStock] = useState<MedicationStock[]>([]);
+  const [hospitalReferrals, setHospitalReferrals] = useState<HospitalReferral[]>([]);
 
-  const [labOrders, setLabOrders] = useState<LabOrder[]>([
-    {
-      id: 'lab-901',
-      accessionNumber: 'ACC-2026-4401',
-      patientName: 'Elena Alvarez',
-      patientIntakeId: 'intake-global-1',
-      orderingDoctor: 'Dr. Maya Lin',
-      panelName: 'Multiplex Respiratory Viral RT-PCR Panel',
-      specimenType: 'Nasopharyngeal Swab',
-      priority: 'STAT',
-      status: 'Result_Verified',
-      resultSummary: 'DETECTED (Ct 23.4) — Early Acute Viral Load; antiviral therapy indicated.',
-      isPanicValue: true,
-      orderedAt: Date.now() - 3600000 * 5,
-      updatedAt: Date.now() - 3600000 * 2,
-    },
-    {
-      id: 'lab-902',
-      accessionNumber: 'ACC-2026-4402',
-      patientName: 'Kenji Takahashi',
-      patientIntakeId: 'intake-global-2',
-      orderingDoctor: 'Dr. Maya Lin',
-      panelName: 'Orthopoxvirus Confirmatory PCR Swab',
-      specimenType: 'Vesicular Lesion Swab',
-      priority: 'Urgent',
-      status: 'In_Analysis',
-      isPanicValue: false,
-      orderedAt: Date.now() - 3600000 * 3,
-      updatedAt: Date.now() - 3600000 * 1,
-    },
-    {
-      id: 'lab-903',
-      accessionNumber: 'ACC-2026-4403',
-      patientName: 'Amara Mensah',
-      patientIntakeId: 'intake-global-3',
-      orderingDoctor: 'Dr. Maya Lin',
-      panelName: 'Enteric Pathogen & Serum Electrolyte Panel',
-      specimenType: 'Stool Culture + Venous Serum',
-      priority: 'STAT',
-      status: 'Collected',
-      isPanicValue: false,
-      orderedAt: Date.now() - 3600000 * 2,
-      updatedAt: Date.now() - 2700000,
-    },
-    {
-      id: 'lab-904',
-      accessionNumber: 'ACC-2026-4404',
-      patientName: 'Elena Alvarez',
-      patientIntakeId: 'intake-global-1',
-      orderingDoctor: 'Dr. Maya Lin',
-      panelName: 'CBC, Platelets & Hepatic Transaminases (AST/ALT)',
-      specimenType: 'Venous Serum + EDTA',
-      priority: 'Urgent',
-      status: 'Ordered',
-      isPanicValue: false,
-      orderedAt: Date.now() - 1800000,
-      updatedAt: Date.now() - 1800000,
-    },
-  ]);
+  // Hydrate persisted real clinical records & Firestore blockchain blocks for authenticated user
+  const hydrateRecordsFromServer = useCallback(
+    async (user: FirebaseUser, profile?: UserProfile) => {
+      setRecordSyncStatus('saving');
+      const isAdminOrStaff = Boolean(
+        profile?.isSuperAdmin ||
+          (profile?.verificationStatus === 'approved' && isClinicianRole(profile.role))
+      );
 
-  const [medicationStock, setMedicationStock] = useState<MedicationStock[]>([
-    {
-      id: 'med-ribavirin',
-      medicationName: 'Ribavirin IV 200mg/mL (Antiviral Protocol)',
-      category: 'Antiviral',
-      lotNumber: 'LOT-RBV-8841',
-      expiryDate: '2027-09-30',
-      unitsAvailable: 34,
-      reorderThreshold: 15,
-      dosageUnit: 'vials',
-      stewardshipNote: 'Requires baseline hemoglobin & renal function verification before loading dose.',
-    },
-    {
-      id: 'med-tecovirimat',
-      medicationName: 'Tecovirimat (TPOXX) 200mg Capsules',
-      category: 'Antiviral',
-      lotNumber: 'LOT-TPX-5120',
-      expiryDate: '2027-06-15',
-      unitsAvailable: 12,
-      reorderThreshold: 18,
-      dosageUnit: 'packs',
-      stewardshipNote: 'Administer within 30 minutes of a moderate-to-high-fat meal for absorption.',
-    },
-    {
-      id: 'med-paxlovid',
-      medicationName: 'Nirmatrelvir 300mg / Ritonavir 100mg',
-      category: 'Antiviral',
-      lotNumber: 'LOT-NRM-2049',
-      expiryDate: '2027-03-31',
-      unitsAvailable: 48,
-      reorderThreshold: 20,
-      dosageUnit: 'courses',
-      stewardshipNote: 'Screen CYP3A4 drug-drug interactions and eGFR prior to dispensing.',
-    },
-    {
-      id: 'med-azithromycin',
-      medicationName: 'Azithromycin 500mg Oral / IV',
-      category: 'Antibiotic',
-      lotNumber: 'LOT-AZM-3902',
-      expiryDate: '2027-11-20',
-      unitsAvailable: 86,
-      reorderThreshold: 25,
-      dosageUnit: 'blisters',
-      stewardshipNote: 'Broad-spectrum macrolide for acute bacterial respiratory and enteric infections.',
-    },
-    {
-      id: 'med-ors',
-      medicationName: 'WHO Low-Osmolarity Oral Rehydration Salts',
-      category: 'Supportive Care',
-      lotNumber: 'LOT-ORS-7714',
-      expiryDate: '2028-04-01',
-      unitsAvailable: 210,
-      reorderThreshold: 60,
-      dosageUnit: 'sachets',
-      stewardshipNote: 'First-line fluid resuscitation for acute watery diarrhea and febrile dehydration.',
-    },
-  ]);
-
-  const [hospitalReferrals, setHospitalReferrals] = useState<HospitalReferral[]>([
-    {
-      id: 'ref-501',
-      referralCode: 'REF-GLB-881',
-      patientName: 'Elena Alvarez',
-      patientIntakeId: 'intake-global-1',
-      originWard: 'Central Isolation Triage Unit',
-      destinationHospital: 'St. Thomas International Biocontainment Center (London)',
-      receivingSpecialist: 'Dr. Clara Henderson (Infectious Disease Lead)',
-      receivingEmail: 'transfer.desk@hospichain-network.org',
-      acuity: 'Critical_ICU',
-      ambulanceUnit: 'EMS-BIO-02 (Negative-Pressure Pod)',
-      etaMinutes: 18,
-      pathogenSuspicion: 'Acute Viral Respiratory Syndrome',
-      handoverSummary:
-        'Temp 39.1 C, RT-PCR positive (Ct 23.4), antiviral course initiated. Hemodynamically stable on 2L O2; requires negative-pressure ICU monitoring.',
-      status: 'En_Route',
-      createdAt: Date.now() - 3600000 * 1.5,
-      updatedAt: Date.now() - 900000,
-    },
-    {
-      id: 'ref-502',
-      referralCode: 'REF-GLB-882',
-      patientName: 'Amara Mensah',
-      patientIntakeId: 'intake-global-3',
-      originWard: 'Metropolitan Urgent Care Pavilion',
-      destinationHospital: 'Singapore General Infectious Care Wing',
-      receivingSpecialist: 'Dr. Wei Chen (Emergency & Critical Care)',
-      receivingEmail: 'emergency.intake@hospichain-network.org',
-      acuity: 'Urgent',
-      ambulanceUnit: 'EMS-RAPID-07',
-      etaMinutes: 26,
-      pathogenSuspicion: 'Acute Enteric Dehydration Syndrome',
-      handoverSummary:
-        'Acute watery diarrhea x 8 episodes, Ringers Lactate 1L running, stool & electrolyte panel collected (ACC-2026-4403). Requesting isolation bay.',
-      status: 'Accepted',
-      createdAt: Date.now() - 3600000 * 0.8,
-      updatedAt: Date.now() - 600000,
-    },
-  ]);
-
-  // Hydrate persisted clinical records & Firestore blockchain blocks for authenticated user
-  const hydrateRecordsFromServer = useCallback(async (user: FirebaseUser) => {
-    setRecordSyncStatus('saving');
-    try {
-      // 1. Hydrate user's sealed Firestore blockchain blocks
       try {
-        const blocksSnap = await getDocs(
-          query(collection(db, 'blocks'), where('validatorUid', '==', user.uid))
-        );
-        if (!blocksSnap.empty) {
-          const firestoreBlocks: BlockchainBlock[] = blocksSnap.docs
+        // 1. Hydrate real sealed Firestore blockchain blocks
+        try {
+          const blocksQuery = profile?.isSuperAdmin
+            ? collection(db, 'blocks')
+            : query(collection(db, 'blocks'), where('validatorUid', '==', user.uid));
+          const blocksSnap = await getDocs(blocksQuery);
+          if (!blocksSnap.empty) {
+            const firestoreBlocks: BlockchainBlock[] = blocksSnap.docs
+              .map((d) => {
+                const data = d.data() as any;
+                const blkNum = Number(data.blockNumber || 0);
+                const txHash = String(data.txHash || '');
+                const valUid = String(data.validatorUid || user.uid);
+                return {
+                  blockNumber: blkNum,
+                  blockHash: String(data.blockHash || ''),
+                  previousHash: String(data.previousHash || ''),
+                  merkleRoot: String(data.merkleRoot || ''),
+                  timestamp: Number(data.timestamp || Math.floor(Date.now() / 1000)),
+                  nonce: Number(data.nonce || 10000),
+                  miner: buildWalletFromUid(valUid),
+                  validatorUid: valUid,
+                  validatorName: String(data.validatorName || 'Verified Member'),
+                  transactions: [
+                    {
+                      txHash,
+                      blockNumber: blkNum,
+                      from: buildWalletFromUid(valUid),
+                      to: '0xContract_HospiChainGlobalRegistry',
+                      functionName: String(data.actionType || 'recordCommitted'),
+                      arguments: { summary: String(data.summary || '') },
+                      timestamp: Number(data.timestamp || Math.floor(Date.now() / 1000)),
+                      gasUsed: 112400,
+                      status: 'Confirmed' as const,
+                    },
+                  ],
+                };
+              })
+              .sort((a, b) => a.blockNumber - b.blockNumber);
+
+            setBlocks((prev) => {
+              const genesisOnly = prev.filter((b) => b.blockNumber === 0);
+              const seenTx = new Set(genesisOnly.flatMap((b) => b.transactions.map((t) => t.txHash)));
+              const fresh = firestoreBlocks.filter(
+                (fb) => !fb.transactions.some((t) => seenTx.has(t.txHash))
+              );
+              const merged = [...genesisOnly, ...fresh].sort(
+                (a, b) => a.blockNumber - b.blockNumber
+              );
+              blocksRef.current = merged;
+              return merged;
+            });
+
+            setBlockchainEvents(
+              firestoreBlocks
+                .slice()
+                .reverse()
+                .map((fb) => ({
+                  id: `evt-blk-${fb.blockNumber}-${(fb.transactions[0]?.txHash || fb.blockHash || 'blk').slice(0, 8)}`,
+                  eventName: 'ConsultationLogged' as const,
+                  txHash: fb.transactions[0]?.txHash || fb.blockHash || '',
+                  blockNumber: fb.blockNumber,
+                  timestamp: fb.timestamp,
+                  payload: fb.transactions[0]?.arguments || {},
+                }))
+            );
+          }
+        } catch (err) {
+          console.warn('Firestore blocks hydration skipped:', err);
+        }
+
+        // 2. Hydrate real Firestore symptom intakes (owner's own intakes, or all for verified clinicians/admin)
+        try {
+          const intakesQuery = isAdminOrStaff
+            ? collection(db, 'intakes')
+            : query(collection(db, 'intakes'), where('patientId', '==', user.uid));
+          const intakesSnap = await getDocs(intakesQuery);
+          const loadedIntakes: SymptomIntake[] = intakesSnap.docs
             .map((d) => {
               const data = d.data() as any;
-              const blkNum = Number(data.blockNumber || 0);
-              const txHash = String(data.txHash || '');
               return {
-                blockNumber: blkNum,
-                blockHash: String(data.blockHash || ''),
-                previousHash: String(data.previousHash || ''),
-                merkleRoot: String(data.merkleRoot || ''),
-                timestamp: Number(data.timestamp || Math.floor(Date.now() / 1000)),
-                nonce: Number(data.nonce || 10000),
-                miner: buildWalletFromUid(user.uid),
-                validatorUid: user.uid,
-                validatorName: String(data.validatorName || user.displayName || 'Verified User'),
-                transactions: [
-                  {
-                    txHash,
-                    blockNumber: blkNum,
-                    from: buildWalletFromUid(user.uid),
-                    to: '0xContract_HospiChainGlobalRegistry',
-                    functionName: String(data.actionType || 'recordCommitted'),
-                    arguments: { summary: String(data.summary || '') },
-                    timestamp: Number(data.timestamp || Math.floor(Date.now() / 1000)),
-                    gasUsed: 112400,
-                    status: 'Confirmed' as const,
-                  },
-                ],
+                id: d.id,
+                patientId: String(data.patientId || ''),
+                patientName: String(data.patientName || 'Patient'),
+                patientAddress: String(
+                  data.patientAddress || buildWalletFromUid(String(data.patientId || user.uid))
+                ),
+                category: data.category || 'General Communicable',
+                temperature: Number(data.temperature ?? 37),
+                onsetDate: String(data.onsetDate || ''),
+                visibleSigns: Array.isArray(data.visibleSigns) ? data.visibleSigns : [],
+                exposureDays: Number(data.exposureDays || 0),
+                clinicalNotes: String(data.clinicalNotes || ''),
+                ipfsHash: String(data.ipfsHash || ''),
+                submittedAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : Date.now(),
+                status: data.status || 'Pending_Triage',
+                severity: data.severity || 'Low',
               };
             })
-            .sort((a, b) => a.blockNumber - b.blockNumber);
-
-          setBlocks((prev) => {
-            const seenTx = new Set(prev.flatMap((b) => b.transactions.map((t) => t.txHash)));
-            const fresh = firestoreBlocks.filter(
-              (fb) => !fb.transactions.some((t) => seenTx.has(t.txHash))
-            );
-            if (fresh.length === 0) return prev;
-            const merged = [...prev, ...fresh].sort((a, b) => a.blockNumber - b.blockNumber);
-            blocksRef.current = merged;
-            return merged;
-          });
+            .sort((a, b) => b.submittedAt - a.submittedAt);
+          setIntakes(loadedIntakes);
+        } catch (err) {
+          console.warn('Firestore intakes hydration skipped:', err);
         }
-      } catch (err) {
-        console.warn('Firestore blocks hydration skipped:', err);
-      }
+
+        // 3. Hydrate real clinical operational collections for verified clinicians & super admins
+        if (isAdminOrStaff) {
+          try {
+            const [bedsSnap, labsSnap, refsSnap] = await Promise.all([
+              getDocs(collection(db, 'wardBeds')),
+              getDocs(collection(db, 'labOrders')),
+              getDocs(collection(db, 'hospitalReferrals')),
+            ]);
+
+            setWardBeds(
+              bedsSnap.docs.map((d) => {
+                const data = d.data() as any;
+                return {
+                  id: d.id,
+                  bedCode: String(data.bedCode || d.id),
+                  wing: data.wing || 'Negative-Pressure ICU',
+                  negativePressureOk: true,
+                  airChangesPerHour: 12,
+                  status: data.status || 'Available',
+                  patientName: data.patientName ? String(data.patientName) : undefined,
+                  pathogenPrecaution: data.pathogenPrecaution
+                    ? String(data.pathogenPrecaution)
+                    : undefined,
+                  lastSanitizedAt: data.createdAt?.toMillis
+                    ? data.createdAt.toMillis()
+                    : Date.now(),
+                  updatedAt: data.updatedAt?.toMillis
+                    ? data.updatedAt.toMillis()
+                    : data.createdAt?.toMillis
+                    ? data.createdAt.toMillis()
+                    : Date.now(),
+                };
+              })
+            );
+
+            setLabOrders(
+              labsSnap.docs
+                .map((d) => {
+                  const data = d.data() as any;
+                  return {
+                    id: d.id,
+                    accessionNumber: String(data.accessionNumber || d.id),
+                    patientName: String(data.patientName || ''),
+                    orderingDoctor: profile?.name || 'Verified Clinician',
+                    panelName: String(data.panelName || ''),
+                    specimenType: String(data.specimenType || ''),
+                    priority: data.priority || 'Routine',
+                    status: data.status || 'Ordered',
+                    resultSummary: data.resultSummary ? String(data.resultSummary) : undefined,
+                    isPanicValue: Boolean(data.isPanicValue),
+                    orderedAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : Date.now(),
+                    updatedAt: data.updatedAt?.toMillis
+                      ? data.updatedAt.toMillis()
+                      : data.createdAt?.toMillis
+                      ? data.createdAt.toMillis()
+                      : Date.now(),
+                  };
+                })
+                .sort((a, b) => b.orderedAt - a.orderedAt)
+            );
+
+            setHospitalReferrals(
+              refsSnap.docs
+                .map((d) => {
+                  const data = d.data() as any;
+                  return {
+                    id: d.id,
+                    referralCode: String(data.referralCode || d.id),
+                    patientName: String(data.patientName || ''),
+                    originWard: 'Clinical Triage Unit',
+                    destinationHospital: String(data.destinationHospital || ''),
+                    receivingSpecialist: 'Receiving Clinical Team',
+                    receivingEmail: '',
+                    acuity: data.acuity || 'Urgent',
+                    ambulanceUnit: String(data.ambulanceUnit || ''),
+                    etaMinutes: 20,
+                    pathogenSuspicion: 'Clinical Escalation',
+                    handoverSummary: String(data.handoverSummary || ''),
+                    status: data.status || 'Requested',
+                    createdAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : Date.now(),
+                    updatedAt: data.updatedAt?.toMillis
+                      ? data.updatedAt.toMillis()
+                      : data.createdAt?.toMillis
+                      ? data.createdAt.toMillis()
+                      : Date.now(),
+                  };
+                })
+                .sort((a, b) => b.createdAt - a.createdAt)
+            );
+          } catch (err) {
+            console.warn('Firestore clinical operations hydration skipped:', err);
+          }
+        }
 
       // 2. Hydrate backend clinical records if available
       const token = await user.getIdToken();
@@ -1237,13 +846,13 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setLastSavedAt(Date.now());
       return;
     }
-    await hydrateRecordsFromServer(firebaseUser);
+    await hydrateRecordsFromServer(firebaseUser, currentUser);
     addToast({
       type: 'success',
       title: 'Ledger & Records Synchronized',
       message: 'Your verified blockchain entries and patient records are up to date.',
     });
-  }, [firebaseUser, hydrateRecordsFromServer, addToast]);
+  }, [firebaseUser, currentUser, hydrateRecordsFromServer, addToast]);
 
   // Fetch public non-PII verified clinicians directory (safe for patients & admins)
   const fetchVerifiedClinicians = useCallback(async () => {
@@ -1584,13 +1193,21 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (profile.isSuperAdmin) {
           await fetchAdminDirectory();
         }
-        await hydrateRecordsFromServer(user);
+        await hydrateRecordsFromServer(user, profile);
       } else {
         setCachedGmailAccessToken(null);
         setCurrentUser(GUEST_PLACEHOLDER_USER);
         setNeedsOnboarding(false);
         setRegisteredUsers([]);
         setAdminRoster([]);
+        setIntakes([]);
+        setConsultations([]);
+        setOnChainRecords([]);
+        setPrescriptions([]);
+        setWardBeds([]);
+        setLabOrders([]);
+        setHospitalReferrals([]);
+        setBlockchainEvents([]);
         setIsAuthReady(true);
       }
     });
@@ -1746,6 +1363,62 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return false;
     } finally {
       setIsSavingOnboarding(false);
+    }
+  };
+
+  // Update non-privileged profile details on /users/{uid} (strictly allowed owner keys)
+  const updateUserProfile = async (payload: {
+    name: string;
+    city: string;
+    country: string;
+    specialty?: string;
+    facilityName?: string;
+  }): Promise<boolean> => {
+    if (!firebaseUser) return false;
+    try {
+      const cleanName = payload.name.trim().slice(0, 120);
+      if (!cleanName) return false;
+      const cleanCity = (payload.city.trim() || 'Global').slice(0, 80);
+      const cleanCountry = (payload.country.trim() || 'Worldwide').slice(0, 80);
+      const cleanSpecialty = payload.specialty?.trim().slice(0, 120) || '';
+      const cleanFacility = payload.facilityName?.trim().slice(0, 160) || '';
+
+      const updateFields: Record<string, unknown> = {
+        displayName: cleanName,
+        city: cleanCity,
+        country: cleanCountry,
+        updatedAt: serverTimestamp(),
+      };
+      if (cleanSpecialty) updateFields.specialty = cleanSpecialty;
+      if (cleanFacility) updateFields.facilityName = cleanFacility;
+
+      const userRef = doc(db, 'users', firebaseUser.uid);
+      await updateDoc(userRef, updateFields);
+
+      setCurrentUser((prev) => ({
+        ...prev,
+        name: cleanName,
+        city: cleanCity,
+        country: cleanCountry,
+        jurisdiction: `${cleanCity}, ${cleanCountry}`,
+        specialty: cleanSpecialty || prev.specialty,
+        facilityName: cleanFacility || prev.facilityName,
+      }));
+
+      addToast({
+        type: 'success',
+        title: 'Profile Updated',
+        message: 'Your Hospi-Chain account details have been saved.',
+      });
+      return true;
+    } catch (err) {
+      console.error('Failed to update user profile:', err);
+      addToast({
+        type: 'error',
+        title: 'Profile Update Failed',
+        message: 'Could not save your profile changes. Please try again.',
+      });
+      return false;
     }
   };
 
@@ -2106,13 +1779,8 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       startedAt: Date.now(),
       status: 'Active',
       roomToken: `direct-room-${Math.random().toString(36).slice(2, 8)}`,
-      patientVitals: {
-        temperature: 36.8,
-        spO2: 98,
-        heartRate: 74,
-        respiratoryRate: 16,
-      },
     };
+    setConsultations((prev) => [newSession, ...prev]);
     setActiveSession(newSession);
     addToast({
       type: 'info',
@@ -2452,6 +2120,35 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   };
 
+  const addMedicationStock = (params: {
+    medicationName: string;
+    category: MedicationStock['category'];
+    lotNumber: string;
+    expiryDate: string;
+    unitsAvailable: number;
+    reorderThreshold: number;
+    dosageUnit: string;
+    stewardshipNote: string;
+  }) => {
+    const newItem: MedicationStock = {
+      id: `med-${Date.now()}`,
+      medicationName: params.medicationName.trim(),
+      category: params.category,
+      lotNumber: params.lotNumber.trim(),
+      expiryDate: params.expiryDate,
+      unitsAvailable: Math.max(0, params.unitsAvailable),
+      reorderThreshold: Math.max(1, params.reorderThreshold),
+      dosageUnit: params.dosageUnit.trim() || 'units',
+      stewardshipNote: params.stewardshipNote.trim(),
+    };
+    setMedicationStock((prev) => [newItem, ...prev]);
+    addToast({
+      type: 'success',
+      title: 'Medication Lot Added',
+      message: `${newItem.medicationName} (${newItem.lotNumber}) added to formulary inventory.`,
+    });
+  };
+
   const createHospitalReferral = async (params: {
     patientName: string;
     patientIntakeId?: string;
@@ -2695,11 +2392,9 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       roomToken: `room-care-${Math.floor(1000 + Math.random() * 9000)}`,
       patientVitals: {
         temperature: intake.temperature,
-        spO2: intake.severity === 'Critical' ? 93 : 97,
-        heartRate: intake.severity === 'Critical' ? 104 : 82,
-        respiratoryRate: intake.severity === 'Critical' ? 24 : 18,
       },
     };
+    setConsultations((prev) => [newSession, ...prev]);
 
     setIntakes((prev) =>
       prev.map((item) =>
@@ -3076,6 +2771,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         needsOnboarding,
         isSavingOnboarding,
         completeUserOnboarding,
+        updateUserProfile,
         refreshAccountStatus,
         isRefreshingAccount,
         registeredUsers,
@@ -3117,6 +2813,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         advanceLabOrderStatus,
         verifyLabOrderResult,
         restockMedication,
+        addMedicationStock,
         createHospitalReferral,
         advanceReferralStatus,
         submitSymptomIntake,

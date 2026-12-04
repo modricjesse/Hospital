@@ -1,7 +1,8 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useHospital } from '../context/HospitalContext';
 import { useTheme } from '../context/ThemeContext';
 import { GmailAssistantModal } from './GmailAssistantModal';
+import { UserProfileModal } from './UserProfileModal';
 import { HospiChainLogo } from './HospiChainLogo';
 import { formatTxHash, formatAddress } from '../utils/crypto';
 import type { WorkspaceTab } from '../types/hospital';
@@ -43,6 +44,7 @@ interface SidebarProps {
   menuOpen: boolean;
   setMenuOpen: (open: boolean) => void;
   onOpenDispatch: () => void;
+  onOpenProfile?: () => void;
 }
 
 interface NavItem {
@@ -144,6 +146,7 @@ export const ClinicalSidebar: React.FC<SidebarProps> = ({
   menuOpen,
   setMenuOpen,
   onOpenDispatch,
+  onOpenProfile,
 }) => {
   const {
     currentUser,
@@ -331,7 +334,15 @@ export const ClinicalSidebar: React.FC<SidebarProps> = ({
 
         {/* Real Verified User Account Footer */}
         <div className="p-3.5 border-t border-slate-200 dark:border-slate-800 space-y-3 bg-slate-50/70 dark:bg-slate-950/50 shrink-0">
-          <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setMenuOpen(false);
+              onOpenProfile?.();
+            }}
+            title="View your profile"
+            className="w-full text-left flex items-center gap-2.5 rounded-xl p-1.5 -m-1.5 hover:bg-slate-200/60 dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
+          >
             <div className="h-10 w-10 rounded-full overflow-hidden bg-teal-50 dark:bg-teal-950 border border-slate-200 dark:border-slate-700 shrink-0 flex items-center justify-center">
               {currentUser.avatarUrl ? (
                 <img
@@ -357,7 +368,7 @@ export const ClinicalSidebar: React.FC<SidebarProps> = ({
                 {formatAddress(currentUser.walletAddress)}
               </div>
             </div>
-          </div>
+          </button>
 
           {firebaseUser && (
             <div className="flex items-center justify-between pt-2 border-t border-slate-200/80 dark:border-slate-800 text-xs">
@@ -389,6 +400,7 @@ interface TopHeaderProps {
   onToggleMenu: () => void;
   onNavigateTab: (tab: WorkspaceTab) => void;
   onOpenDispatch: () => void;
+  onOpenProfile?: () => void;
 }
 
 export const ClinicalHeader: React.FC<TopHeaderProps> = ({
@@ -397,8 +409,10 @@ export const ClinicalHeader: React.FC<TopHeaderProps> = ({
   onToggleMenu,
   onNavigateTab,
   onOpenDispatch,
+  onOpenProfile,
 }) => {
   const { theme, toggleTheme } = useTheme();
+  const [localProfileOpen, setLocalProfileOpen] = useState(false);
   const {
     recordSyncStatus,
     syncRecords,
@@ -584,20 +598,28 @@ export const ClinicalHeader: React.FC<TopHeaderProps> = ({
           {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
         </button>
 
-        {/* Real User Mini Avatar + Sign-Out */}
-        <div className="hidden sm:flex items-center gap-2 pl-2 ml-1 border-l border-slate-200 dark:border-slate-800">
-          {currentUser.avatarUrl ? (
-            <img
-              src={currentUser.avatarUrl}
-              alt={currentUser.name}
-              referrerPolicy="no-referrer"
-              className="h-8 w-8 rounded-full border border-slate-200 dark:border-slate-700 object-cover"
-            />
-          ) : (
-            <div className="h-8 w-8 rounded-full bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-300 flex items-center justify-center text-xs font-bold">
-              {currentUser.name.charAt(0).toUpperCase()}
-            </div>
-          )}
+        {/* Real User Mini Avatar (Clickable to View Profile) + Sign-Out */}
+        <div className="flex items-center gap-2 pl-2 ml-1 border-l border-slate-200 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => (onOpenProfile ? onOpenProfile() : setLocalProfileOpen(true))}
+            title={`View profile (${currentUser.name})`}
+            aria-label="View your profile"
+            className="h-8 w-8 rounded-full overflow-hidden ring-2 ring-transparent hover:ring-teal-500/70 focus:outline-none focus:ring-teal-600 transition-all cursor-pointer shrink-0 flex items-center justify-center bg-teal-100 dark:bg-teal-950"
+          >
+            {currentUser.avatarUrl ? (
+              <img
+                src={currentUser.avatarUrl}
+                alt={currentUser.name}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <span className="text-xs font-bold text-teal-800 dark:text-teal-300">
+                {currentUser.name.charAt(0).toUpperCase()}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={signOutFirebase}
@@ -609,8 +631,16 @@ export const ClinicalHeader: React.FC<TopHeaderProps> = ({
           </button>
         </div>
       </div>
+
+      {!onOpenProfile && (
+        <UserProfileModal
+          isOpen={localProfileOpen}
+          onClose={() => setLocalProfileOpen(false)}
+          onNavigateTab={onNavigateTab}
+        />
+      )}
     </header>
   );
 };
 
-export { GmailAssistantModal };
+export { GmailAssistantModal, UserProfileModal };
