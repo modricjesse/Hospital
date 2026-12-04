@@ -1,5 +1,5 @@
 import {
-  ThinkingLevel,
+  VOICE_SPECIALIST_PROMPTS,
   formatClinicalApiError,
   getClinicalAiClient,
   parseJsonBody,
@@ -22,6 +22,7 @@ export default async function handler(req: ServerlessReq, res: ServerlessRes) {
       mimeType = 'audio/webm',
       textInput = '',
       history = [],
+      specialty = 'general',
     } = parseJsonBody(req);
 
     let patientTranscript = String(textInput || '').trim();
@@ -53,13 +54,14 @@ export default async function handler(req: ServerlessReq, res: ServerlessRes) {
         }))
       : [];
 
+    const voicePrompt =
+      VOICE_SPECIALIST_PROMPTS[String(specialty)] || VOICE_SPECIALIST_PROMPTS.general;
+
     const replyResp = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model: 'gemini-3.1-flash-lite',
       contents: [...priorTurns, { role: 'user', parts: [{ text: patientTranscript }] }],
       config: {
-        systemInstruction:
-          'You are a calm, reassuring clinical triage specialist at Hospi-Chain Medical Center conducting a voice consultation. Reply in 2 to 4 clear, spoken sentences (no markdown bullets or asterisks). Ask focused follow-up questions about fever onset, exposure history, and red-flag symptoms, and provide clear isolation or emergency care guidance.',
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction: voicePrompt,
       },
     });
 

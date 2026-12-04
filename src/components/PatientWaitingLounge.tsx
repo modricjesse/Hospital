@@ -19,6 +19,7 @@ import {
   ChevronUp,
   Stethoscope,
   MapPin,
+  Compass,
 } from 'lucide-react';
 
 import pediatricLounge from '../assets/images/pediatric_family_lounge_1796158288467.jpg';
@@ -115,12 +116,12 @@ export const PatientWaitingLounge: React.FC<PatientWaitingLoungeProps> = ({ onNa
     <div className="space-y-6">
       {/* Focused Sub-View Switcher inside Waiting Room */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
-        <div className="inline-flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800">
+        <div className="inline-flex items-center gap-1.5 bg-amber-50/70 dark:bg-slate-900 p-1 rounded-xl border border-amber-200/70 dark:border-slate-800">
           {(
             [
               { id: 'overview', label: 'Waiting Room', icon: HeartHandshake },
-              { id: 'wellness', label: 'Wellness & Breathing', icon: Film },
-              { id: 'gallery', label: 'Hospital Tour', icon: Camera },
+              { id: 'wellness', label: '30 Videos & Breathing', icon: Film },
+              { id: 'gallery', label: '13-Photo Tour', icon: Camera },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -133,7 +134,7 @@ export const PatientWaitingLounge: React.FC<PatientWaitingLoungeProps> = ({ onNa
                 className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   active
                     ? 'bg-teal-700 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    : 'text-slate-700 dark:text-slate-400 hover:text-teal-900 dark:hover:text-white'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -143,14 +144,24 @@ export const PatientWaitingLounge: React.FC<PatientWaitingLoungeProps> = ({ onNa
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={() => onNavigateTab('consult')}
-          className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer transition-colors"
-        >
-          <MessageSquareText className="h-3.5 w-3.5" />
-          <span>See a Doctor Now</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigateTab('directory')}
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-950/70 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-300 text-xs font-semibold cursor-pointer transition-colors"
+          >
+            <Compass className="h-3.5 w-3.5" />
+            <span>Directory &amp; Wellness</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('consult')}
+            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-gradient-to-r from-teal-700 to-teal-600 hover:from-teal-800 hover:to-teal-700 text-white text-xs font-semibold cursor-pointer transition-colors shadow-sm"
+          >
+            <MessageSquareText className="h-3.5 w-3.5" />
+            <span>See a Doctor Now</span>
+          </button>
+        </div>
       </div>
 
       {subView === 'wellness' && <HealthMediaHub />}
@@ -183,10 +194,18 @@ export const PatientWaitingLounge: React.FC<PatientWaitingLoungeProps> = ({ onNa
                   <button
                     type="button"
                     onClick={() => onNavigateTab('consult')}
-                    className="h-10 px-4 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
+                    className="h-10 px-4 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors shadow-sm"
                   >
                     <MessageSquareText className="h-4 w-4" />
                     <span>Talk to a Doctor</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('directory')}
+                    className="h-10 px-4 rounded-xl bg-amber-500/90 hover:bg-amber-400 text-slate-950 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <Compass className="h-4 w-4" />
+                    <span>Directory &amp; Daily Streak</span>
                   </button>
                   <button
                     type="button"
@@ -352,25 +371,25 @@ export const PatientWaitingLounge: React.FC<PatientWaitingLoungeProps> = ({ onNa
               </div>
             </div>
 
-            <div className="lg:col-span-5 flex flex-col gap-4">
+            <div className="lg:col-span-5 flex flex-col gap-3.5">
               <button
                 type="button"
                 onClick={() => setSubView('wellness')}
-                className="flex-1 text-left rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50/70 dark:from-amber-950/40 dark:to-slate-900 border border-amber-200/70 dark:border-amber-900/50 p-5 hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between gap-3"
+                className="flex-1 text-left rounded-2xl bg-gradient-to-br from-amber-50 via-orange-50/80 to-rose-50/70 dark:from-amber-950/40 dark:to-slate-900 border border-amber-200/80 dark:border-amber-900/50 p-5 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between gap-3"
               >
                 <div className="space-y-1.5">
-                  <div className="h-9 w-9 rounded-xl bg-amber-600 text-white flex items-center justify-center">
+                  <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-amber-500 to-rose-500 text-white flex items-center justify-center shadow-sm">
                     <Film className="h-4 w-4" />
                   </div>
                   <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                    Guided Breathing &amp; Health Reels
+                    30 Health &amp; Relaxation Videos
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                    Lower your pulse with our interactive 4-7-8 breathing studio and short chaptered medical reels.
+                    Watch 15 practical health guides and 15 calming nature, music, and travel reels with narrated audio or YouTube playback.
                   </p>
                 </div>
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
-                  <span>Open Wellness Studio</span>
+                  <span>Open Video &amp; Breathing Lounge</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </span>
               </button>
@@ -378,23 +397,44 @@ export const PatientWaitingLounge: React.FC<PatientWaitingLoungeProps> = ({ onNa
               <button
                 type="button"
                 onClick={() => setSubView('gallery')}
-                className="flex-1 text-left rounded-2xl bg-gradient-to-br from-teal-50 to-emerald-50/70 dark:from-teal-950/40 dark:to-slate-900 border border-teal-200/70 dark:border-teal-900/50 p-5 hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between gap-3"
+                className="flex-1 text-left rounded-2xl bg-gradient-to-br from-teal-50 to-emerald-50/80 dark:from-teal-950/40 dark:to-slate-900 border border-teal-200/80 dark:border-teal-900/50 p-5 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between gap-3"
               >
                 <div className="space-y-1.5">
-                  <div className="h-9 w-9 rounded-xl bg-teal-700 text-white flex items-center justify-center">
+                  <div className="h-9 w-9 rounded-xl bg-teal-700 text-white flex items-center justify-center shadow-sm">
                     <Camera className="h-4 w-4" />
                   </div>
                   <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                    Global Hospital Photo Tour
+                    13-Photo Global Hospital Tour
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                    Explore our glass atriums, healing gardens, and international care suites while you wait.
+                    Browse sunlit wards, dental studios, cardiology labs, healing gardens, and maternity suites around the world.
                   </p>
                 </div>
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-800 dark:text-teal-300">
                   <span>Explore Hospital Gallery</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigateTab('directory')}
+                className="text-left rounded-2xl bg-gradient-to-r from-rose-50/90 to-amber-50/80 dark:from-rose-950/30 dark:to-slate-900 border border-rose-200/70 dark:border-rose-900/40 p-4 hover:shadow-sm transition-all cursor-pointer flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="h-9 w-9 rounded-xl bg-rose-500 text-white flex items-center justify-center shrink-0">
+                    <Compass className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                      Departments, Streaks &amp; Community Q&amp;A
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-400 truncate">
+                      Log daily hydration habits &amp; explore verified clinics
+                    </div>
+                  </div>
+                </div>
+                <ArrowRight className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0" />
               </button>
             </div>
           </div>

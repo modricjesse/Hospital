@@ -6,7 +6,8 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Firebase Auth UID" },
-        "email": { "type": "string", "maxLength": 254, "description": "User email address" },
+        "username": { "type": "string", "maxLength": 32, "description": "Globally unique handle chosen by user" },
+        "email": { "type": "string", "maxLength": 254, "description": "User email or account identifier" },
         "displayName": { "type": "string", "maxLength": 120, "description": "Full name of the user" },
         "role": { "type": "string", "enum": ["Patient", "Doctor", "Dentist", "Surgeon", "Admin"], "description": "Active authorized role" },
         "requestedRole": { "type": "string", "enum": ["Patient", "Doctor", "Dentist", "Surgeon"], "description": "Role requested during signup awaiting admin approval" },
@@ -25,6 +26,17 @@
       },
       "required": ["uid", "email", "displayName", "role", "requestedRole", "verificationStatus", "createdAt"]
     },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Immutable unique username reservation mapped to a Firebase UID",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string", "maxLength": 32, "description": "Normalized lowercase unique username" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Owner Firebase Auth UID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["username", "uid", "createdAt"]
+    },
     "AdminEntry": {
       "title": "AdminEntry",
       "description": "Super Admin roster entry authorized to verify clinicians and assign roles",
@@ -40,7 +52,7 @@
     },
     "ClinicianDirectoryEntry": {
       "title": "ClinicianDirectoryEntry",
-      "description": "Public non-PII card for an admin-verified clinician shown to patients in the Waiting Room",
+      "description": "Public non-PII card for an admin-verified clinician shown to patients in the Waiting Room & Directory",
       "type": "object",
       "properties": {
         "clinicianUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Verified clinician UID" },
@@ -54,6 +66,38 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
       "required": ["clinicianUid", "displayName", "role", "active", "updatedAt"]
+    },
+    "CommunityTip": {
+      "title": "CommunityTip",
+      "description": "Non-PHI patient and clinician wellness tips and health Q&A entries",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Author UID" },
+        "authorName": { "type": "string", "maxLength": 120, "description": "Author display name" },
+        "authorRole": { "type": "string", "enum": ["Patient", "Doctor", "Dentist", "Surgeon", "Admin"], "description": "Author role badge" },
+        "category": { "type": "string", "maxLength": 48, "description": "Wellness topic category" },
+        "title": { "type": "string", "maxLength": 140, "description": "Concise tip or question title" },
+        "body": { "type": "string", "maxLength": 1200, "description": "Helpful everyday wellness guidance or question" },
+        "helpfulCount": { "type": "number", "description": "Number of helpful endorsements" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["authorUid", "authorName", "authorRole", "category", "title", "body", "helpfulCount", "createdAt"]
+    },
+    "WellnessCheckin": {
+      "title": "WellnessCheckin",
+      "description": "Private daily wellness check-in entry for personal streak tracking",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Owner Firebase UID" },
+        "dateKey": { "type": "string", "maxLength": 16, "description": "YYYY-MM-DD local date key" },
+        "waterGlasses": { "type": "number", "description": "Glasses of water logged today" },
+        "movementMins": { "type": "number", "description": "Minutes of movement or walking" },
+        "sleepHours": { "type": "number", "description": "Hours of sleep" },
+        "calmMinutes": { "type": "number", "description": "Minutes of breathing or rest" },
+        "mood": { "type": "string", "enum": ["Energized", "Calm", "Steady", "Tired", "Recovering"], "description": "Daily mood check-in" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "dateKey", "waterGlasses", "movementMins", "sleepHours", "calmMinutes", "mood", "createdAt"]
     },
     "BlockchainBlockRecord": {
       "title": "BlockchainBlockRecord",
@@ -166,6 +210,10 @@
       "schema": { "$ref": "#/entities/User" },
       "description": "Real user profiles with Admin-controlled clinician verification and role assignment"
     },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Immutable unique username registry mapped to Firebase Auth UIDs"
+    },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminEntry" },
       "description": "Super Admin roster authorized to verify clinicians and assign roles"
@@ -173,6 +221,14 @@
     "/clinicianDirectory/{clinicianId}": {
       "schema": { "$ref": "#/entities/ClinicianDirectoryEntry" },
       "description": "Public non-PII directory of admin-verified doctors, dentists, and surgeons"
+    },
+    "/communityTips/{tipId}": {
+      "schema": { "$ref": "#/entities/CommunityTip" },
+      "description": "Patient and clinician everyday health tips and wellness Q&A board"
+    },
+    "/wellnessCheckins/{checkinId}": {
+      "schema": { "$ref": "#/entities/WellnessCheckin" },
+      "description": "Private daily wellness check-in records for personal streak tracking"
     },
     "/blocks/{blockId}": {
       "schema": { "$ref": "#/entities/BlockchainBlockRecord" },

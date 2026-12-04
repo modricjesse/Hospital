@@ -6,11 +6,20 @@ import {
   signInWithRedirect,
   getRedirectResult,
   reauthenticateWithPopup,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  updateProfile,
   setPersistence,
   browserLocalPersistence,
   User,
 } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import {
+  getFirestore,
+  doc,
+  getDocFromServer,
+  setDoc,
+  serverTimestamp,
+} from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 // Allow optional custom authDomain override via VITE_FIREBASE_AUTH_DOMAIN for first-party /__/auth proxy
@@ -52,6 +61,7 @@ gmailGoogleProvider.setCustomParameters({
 });
 
 const PENDING_GMAIL_REDIRECT_KEY = 'hospichain_pending_gmail_oauth';
+const USERNAME_DOMAIN_SUFFIX = '@members.hospichain.org';
 
 // In-memory Gmail-scoped access token cache (NEVER populated from basic login, never persisted to storage)
 let cachedGmailAccessToken: string | null = null;
@@ -91,10 +101,101 @@ export interface AuthErrorDetails {
   canRetryWithRedirect?: boolean;
 }
 
+export interface PasswordValidationResult {
+  valid: boolean;
+  hasMinLength: boolean;
+  hasLetter: boolean;
+  hasNumber: boolean;
+  hasSymbol: boolean;
+  error?: string;
+}
+
+export function normalizeUsername(raw: string): string {
+  return raw.trim().toLowerCase().replace(/^@+/, '');
+}
+
+export function validateUsernameFormat(raw: string): { valid: boolean; normalized: string; error?: string } {
+  const normalized = normalizeUsername(raw);
+  if (normalized.length < 3) {
+    return { valid: false, normalized, error: 'Username must be at least 3 characters.' };
+  }
+  if (normalized.length > 24) {
+    return { valid: false, normalized, error: 'Username must be 24 characters or fewer.' };
+  }
+  if (!/^[a-z0-9._-]+$/.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      error: 'Use only lowercase letters, numbers, dots, hyphens, or underscores.',
+    };
+  }
+  return { valid: true, normalized };
+}
+
+/**
+ * Strict password validation: MUST contain letters, numbers, minimum 8 characters,
+ * AND at least one special symbol (!@#$%^&*()_+-=[]{}|;:'",.<>?/`~).
+ */
+export function validateStrongPassword(password: string): PasswordValidationResult {
+  const hasMinLength = password.length >= 8;
+  const hasLetter = /[A-Za-z]/.test(password);
+  const hasNumber = /[0-9]/.test(password);
+  const hasSymbol = /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?`~]/.test(password);
+
+  if (!hasMinLength) {
+    return {
+      valid: false,
+      hasMinLength,
+      hasLetter,
+      hasNumber,
+      hasSymbol,
+      error: 'Password must be at least 8 characters long.',
+    };
+  }
+  if (!hasLetter) {
+    return {
+      valid: false,
+      hasMinLength,
+      hasLetter,
+      hasNumber,
+      hasSymbol,
+      error: 'Password must include at least one letter (A–Z).',
+    };
+  }
+  if (!hasNumber) {
+    return {
+      valid: false,
+      hasMinLength,
+      hasLetter,
+      hasNumber,
+      hasSymbol,
+      error: 'Password must include at least one number (0–9).',
+    };
+  }
+  if (!hasSymbol) {
+    return {
+      valid: false,
+      hasMinLength,
+      hasLetter,
+      hasNumber,
+      hasSymbol,
+      error: 'Password must include at least one special symbol (such as ! @ # $ % & *).',
+    };
+  }
+
+  return {
+    valid: true,
+    hasMinLength,
+    hasLetter,
+    hasNumber,
+    hasSymbol,
+  };
+}
+
 export function formatFirebaseAuthError(error: unknown): AuthErrorDetails {
   const err = error as { code?: string; message?: string } | null;
   const code = err?.code || 'auth/unknown';
-  const rawMessage = err?.message || 'Unable to complete Google sign-in.';
+  const rawMessage = err?.message || 'Unable to complete sign-in.';
   const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
   const projectId = firebaseConfig.projectId;
 
@@ -133,13 +234,39 @@ export function formatFirebaseAuthError(error: unknown): AuthErrorDetails {
         message: 'Complete the active Google sign-in window or use Redirect Sign-In.',
         canRetryWithRedirect: true,
       };
+    case 'auth/email-already-in-use':
+      return {
+        code,
+        title: 'Username Already Taken',
+        message: 'That unique username is already registered. Please choose a different username or sign in.',
+      };
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return {
+        code,
+        title: 'Invalid Credentials',
+        message: 'Username or password did not match an account. Check spelling and try again.',
+      };
+    case 'auth/weak-password':
+      return {
+        code,
+        title: 'Weak Password',
+        message: 'Password must be at least 8 characters and include letters, numbers, and a symbol.',
+      };
+    case 'auth/too-many-requests':
+      return {
+        code,
+        title: 'Too Many Attempts',
+        message: 'Please wait a moment before trying to sign in again.',
+      };
     case 'auth/operation-not-allowed':
       return {
         code,
-        title: 'Google Provider Disabled',
-        message: 'Enable Google Sign-In in Firebase Authentication settings.',
+        title: 'Enable Email/Password in Firebase',
+        message: 'Toggle on "Email/Password" under Firebase Console -> Authentication -> Sign-in method to activate Username & Password accounts.',
         actionUrl: `https://console.firebase.google.com/project/${projectId}/authentication/providers`,
-        actionLabel: 'Enable Google',
+        actionLabel: 'Enable Email/Password',
       };
     case 'auth/internal-error':
     case 'auth/web-storage-unsupported':
@@ -153,7 +280,7 @@ export function formatFirebaseAuthError(error: unknown): AuthErrorDetails {
       return {
         code,
         title: 'Connection Interrupted',
-        message: 'Check your network connection and retry Google Sign-In.',
+        message: 'Check your network connection and retry sign-in.',
         canRetryWithRedirect: true,
       };
     default:
@@ -164,7 +291,7 @@ export function formatFirebaseAuthError(error: unknown): AuthErrorDetails {
         domainToAdd: currentHost && currentHost !== 'localhost' ? currentHost : undefined,
         actionUrl: `https://console.firebase.google.com/project/${projectId}/authentication/settings`,
         actionLabel: 'Auth Settings',
-        canRetryWithRedirect: true,
+        canRetryWithRedirect: false,
       };
   }
 }
@@ -175,11 +302,114 @@ export interface GoogleSignInOutcome {
   error: AuthErrorDetails | null;
 }
 
+export interface PasswordAuthOutcome {
+  user: User | null;
+  username?: string;
+  error: AuthErrorDetails | null;
+}
+
 const REDIRECT_FALLBACK_CODES = new Set([
   'auth/popup-blocked',
   'auth/operation-not-supported-in-this-environment',
   'auth/web-storage-unsupported',
 ]);
+
+/**
+ * Create a new account using a globally unique username and symbol-enforced password.
+ */
+export async function signUpWithUsernamePassword(params: {
+  username: string;
+  password: string;
+  displayName?: string;
+}): Promise<PasswordAuthOutcome> {
+  lastAuthError = null;
+  const userCheck = validateUsernameFormat(params.username);
+  if (!userCheck.valid) {
+    return {
+      user: null,
+      error: {
+        code: 'validation/username',
+        title: 'Invalid Username',
+        message: userCheck.error || 'Choose a valid unique username.',
+      },
+    };
+  }
+
+  const passCheck = validateStrongPassword(params.password);
+  if (!passCheck.valid) {
+    return {
+      user: null,
+      error: {
+        code: 'validation/password',
+        title: 'Password Symbol Required',
+        message: passCheck.error || 'Password must contain characters and a special symbol.',
+      },
+    };
+  }
+
+  const syntheticEmail = `${userCheck.normalized}${USERNAME_DOMAIN_SUFFIX}`;
+  try {
+    await setPersistence(auth, browserLocalPersistence).catch(() => {});
+    const cred = await createUserWithEmailAndPassword(auth, syntheticEmail, params.password);
+    const cleanDisplayName = (params.displayName || '').trim() || userCheck.normalized;
+
+    await updateProfile(cred.user, {
+      displayName: cleanDisplayName.slice(0, 120),
+    }).catch(() => {});
+
+    // Reserve unique username record in Firestore /usernames/{username}
+    await setDoc(doc(db, 'usernames', userCheck.normalized), {
+      username: userCheck.normalized,
+      uid: cred.user.uid,
+      createdAt: serverTimestamp(),
+    }).catch((err) => {
+      console.warn('Username registry write skipped:', err);
+    });
+
+    return { user: cred.user, username: userCheck.normalized, error: null };
+  } catch (error: any) {
+    lastAuthError = error;
+    return { user: null, error: formatFirebaseAuthError(error) };
+  }
+}
+
+/**
+ * Sign in with an existing unique username (or email) and password.
+ */
+export async function signInWithUsernamePassword(params: {
+  identifier: string;
+  password: string;
+}): Promise<PasswordAuthOutcome> {
+  lastAuthError = null;
+  const raw = params.identifier.trim();
+  if (!raw || !params.password) {
+    return {
+      user: null,
+      error: {
+        code: 'validation/missing',
+        title: 'Missing Credentials',
+        message: 'Enter your username and password to sign in.',
+      },
+    };
+  }
+
+  const loginEmail = raw.includes('@')
+    ? raw.toLowerCase()
+    : `${normalizeUsername(raw)}${USERNAME_DOMAIN_SUFFIX}`;
+
+  try {
+    await setPersistence(auth, browserLocalPersistence).catch(() => {});
+    const cred = await signInWithEmailAndPassword(auth, loginEmail, params.password);
+    return {
+      user: cred.user,
+      username: raw.includes('@') ? undefined : normalizeUsername(raw),
+      error: null,
+    };
+  } catch (error: any) {
+    lastAuthError = error;
+    return { user: null, error: formatFirebaseAuthError(error) };
+  }
+}
 
 /**
  * Completes any pending signInWithRedirect result when the app boots.
@@ -217,7 +447,6 @@ export async function completeRedirectSignIn(): Promise<{
 
 /**
  * Initiates basic Google Sign-In via popup with automatic fallback to full-page redirect.
- * Deliberately does NOT cache the basic login access token as a Gmail token (prevents 403 insufficient scope errors).
  */
 export async function signInWithGoogle(): Promise<GoogleSignInOutcome> {
   lastAuthError = null;
@@ -264,7 +493,6 @@ export async function signInWithGoogleRedirect(): Promise<void> {
 
 /**
  * Incremental Gmail authorization for Clinical Dispatch.
- * Requests explicit gmail.send + gmail.readonly scopes and caches the resulting scoped token in memory.
  */
 export async function authorizeGmailWorkspace(): Promise<{
   user: User | null;

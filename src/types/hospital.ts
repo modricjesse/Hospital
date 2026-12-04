@@ -6,6 +6,7 @@ export type VerificationStatus = 'approved' | 'pending' | 'rejected';
 export type WorkspaceTab =
   | 'lounge'
   | 'consult'
+  | 'directory'
   | 'patient'
   | 'doctor'
   | 'wards'
@@ -16,8 +17,32 @@ export type WorkspaceTab =
   | 'epidemiology'
   | 'ledger';
 
+export type AssistantSpecialty = 'general' | 'dental' | 'pharmacy' | 'mental' | 'triage';
+
+export interface CommunityTip {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  authorRole: UserRole;
+  category: string;
+  title: string;
+  body: string;
+  helpfulCount: number;
+  createdAt: number;
+}
+
+export interface WellnessCheckinEntry {
+  dateKey: string;
+  waterGlasses: number;
+  movementMins: number;
+  sleepHours: number;
+  calmMinutes: number;
+  mood: 'Energized' | 'Calm' | 'Steady' | 'Tired' | 'Recovering';
+}
+
 export interface UserProfile {
   id: string;
+  username?: string;
   name: string;
   role: UserRole;
   requestedRole: RequestedRole;
@@ -41,6 +66,7 @@ export interface UserProfile {
 
 export interface RegisteredUserRecord {
   uid: string;
+  username?: string;
   email: string;
   displayName: string;
   role: UserRole;

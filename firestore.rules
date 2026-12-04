@@ -20,6 +20,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidUsernameKey(name) {
+      return name is string && name.size() >= 3 && name.size() <= 24 && name.matches('^[a-z0-9._\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -32,6 +36,7 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Super Admin strictly requires verified email + primary admin email or explicit admins roster
     function isAdmin() {
       return isVerifiedUser() && (
         request.auth.token.email == 'modricjesse@gmail.com' ||
@@ -39,8 +44,9 @@ service cloud.firestore {
       );
     }
 
+    // Approved Clinicians are explicitly verified by Super Admin in /users/{uid}
     function isApprovedClinician() {
-      return isVerifiedUser()
+      return isSignedIn()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.verificationStatus == 'approved'
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['Doctor', 'Dentist', 'Surgeon'];
@@ -50,12 +56,13 @@ service cloud.firestore {
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'requestedRole', 'verificationStatus', 'createdAt'])
         && data.keys().hasOnly([
-          'uid', 'email', 'displayName', 'role', 'requestedRole', 'verificationStatus',
+          'uid', 'username', 'email', 'displayName', 'role', 'requestedRole', 'verificationStatus',
           'verifiedBy', 'verifiedAt', 'rejectionReason',
           'walletAddress', 'country', 'city', 'specialty', 'facilityName',
           'onboarded', 'identityHash', 'createdAt', 'updatedAt'
         ])
         && data.uid is string && isValidId(data.uid)
+        && (!('username' in data) || (data.username is string && data.username.size() <= 32))
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && data.role in ['Patient', 'Doctor', 'Dentist', 'Surgeon', 'Admin']
@@ -71,6 +78,14 @@ service cloud.firestore {
         && (!('facilityName' in data) || (data.facilityName is string && data.facilityName.size() <= 160))
         && (!('onboarded' in data) || data.onboarded is bool)
         && (!('identityHash' in data) || (data.identityHash is string && data.identityHash.size() <= 128))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUsernameReservation(data) {
+      return data.keys().hasAll(['username', 'uid', 'createdAt'])
+        && data.keys().hasOnly(['username', 'uid', 'createdAt'])
+        && isValidUsernameKey(data.username)
+        && data.uid is string && isValidId(data.uid) && data.uid == request.auth.uid
         && data.createdAt is timestamp;
     }
 
@@ -98,6 +113,32 @@ service cloud.firestore {
         && (!('country' in data) || (data.country is string && data.country.size() <= 80))
         && data.active is bool
         && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunityTip(data) {
+      return data.keys().hasAll(['authorUid', 'authorName', 'authorRole', 'category', 'title', 'body', 'helpfulCount', 'createdAt'])
+        && data.keys().hasOnly(['authorUid', 'authorName', 'authorRole', 'category', 'title', 'body', 'helpfulCount', 'createdAt', 'updatedAt'])
+        && data.authorUid is string && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.authorRole in ['Patient', 'Doctor', 'Dentist', 'Surgeon', 'Admin']
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 48
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.body is string && data.body.size() >= 6 && data.body.size() <= 1200
+        && data.helpfulCount is number && data.helpfulCount >= 0 && data.helpfulCount <= 100000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWellnessCheckin(data) {
+      return data.keys().hasAll(['userId', 'dateKey', 'waterGlasses', 'movementMins', 'sleepHours', 'calmMinutes', 'mood', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'dateKey', 'waterGlasses', 'movementMins', 'sleepHours', 'calmMinutes', 'mood', 'createdAt', 'updatedAt'])
+        && data.userId is string && isValidId(data.userId) && data.userId == request.auth.uid
+        && data.dateKey is string && data.dateKey.size() == 10
+        && data.waterGlasses is number && data.waterGlasses >= 0 && data.waterGlasses <= 30
+        && data.movementMins is number && data.movementMins >= 0 && data.movementMins <= 600
+        && data.sleepHours is number && data.sleepHours >= 0 && data.sleepHours <= 24
+        && data.calmMinutes is number && data.calmMinutes >= 0 && data.calmMinutes <= 300
+        && data.mood in ['Energized', 'Calm', 'Steady', 'Tired', 'Recovering']
+        && data.createdAt is timestamp;
     }
 
     function isValidBlockRecord(data) {
@@ -213,11 +254,23 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    // Unique Username Registry (No PII, immutable once claimed)
+    match /usernames/{username} {
+      allow get: if isSignedIn() && isValidUsernameKey(username);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidUsernameKey(username)
+        && isValidUsernameReservation(incoming())
+        && incoming().username == username
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
     // Users Collection: Zero Self-Promotion — Clinician Roles Require Super Admin Authorization
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isVerifiedUser()
+      allow create: if isSignedIn()
         && isValidId(userId)
         && isOwner(userId)
         && isValidUser(incoming())
@@ -236,7 +289,7 @@ service cloud.firestore {
             && !('rejectionReason' in incoming())
           )
         );
-      allow update: if isVerifiedUser()
+      allow update: if isSignedIn()
         && isValidId(userId)
         && isValidUser(incoming())
         && incoming().createdAt == existing().createdAt
@@ -255,7 +308,7 @@ service cloud.firestore {
                   (incoming().requestedRole in ['Doctor', 'Dentist', 'Surgeon'] && incoming().verificationStatus == 'pending')
                 )
                 && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'displayName', 'role', 'requestedRole', 'verificationStatus', 'walletAddress',
+                  'username', 'displayName', 'role', 'requestedRole', 'verificationStatus', 'walletAddress',
                   'country', 'city', 'specialty', 'facilityName', 'onboarded', 'identityHash', 'updatedAt'
                 ])
               ) ||
@@ -299,11 +352,51 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(clinicianId);
     }
 
+    // Patient & Clinician Community Health Tips & Q&A (Non-PHI everyday wellness guidance)
+    match /communityTips/{tipId} {
+      allow get: if isValidId(tipId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(tipId)
+        && isValidCommunityTip(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().helpfulCount == 0
+        && incoming().createdAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(tipId)
+        && isValidCommunityTip(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['helpfulCount', 'updatedAt'])
+        && incoming().helpfulCount == existing().helpfulCount + 1;
+      allow delete: if isValidId(tipId) && (isAdmin() || (isSignedIn() && existing().authorUid == request.auth.uid));
+    }
+
+    // Daily Wellness Check-Ins (Strictly Private per Authenticated User)
+    match /wellnessCheckins/{checkinId} {
+      allow get: if isValidId(checkinId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(checkinId)
+        && isValidWellnessCheckin(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(checkinId)
+        && isValidWellnessCheckin(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().dateKey == existing().dateKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(checkinId) && isSignedIn() && existing().userId == request.auth.uid;
+    }
+
     // Append-Only SHA-256 Blockchain Ledger Blocks (Tamper-Evident: Create & Read only)
     match /blocks/{blockId} {
       allow get: if isValidId(blockId) && isSignedIn() && (existing().validatorUid == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (existing().validatorUid == request.auth.uid || isAdmin());
-      allow create: if isVerifiedUser()
+      allow create: if isSignedIn()
         && isValidId(blockId)
         && isValidBlockRecord(incoming())
         && incoming().createdAt == request.time;
@@ -316,13 +409,13 @@ service cloud.firestore {
         (isSignedIn() && existing().patientId == request.auth.uid) || isApprovedClinician() || isAdmin()
       );
       allow list: if isSignedIn() && (existing().patientId == request.auth.uid || isApprovedClinician() || isAdmin());
-      allow create: if isVerifiedUser()
+      allow create: if isSignedIn()
         && isValidId(intakeId)
         && isValidIntake(incoming())
         && incoming().patientId == request.auth.uid
         && incoming().status == 'Pending_Triage'
         && incoming().createdAt == request.time;
-      allow update: if isVerifiedUser()
+      allow update: if isSignedIn()
         && isValidId(intakeId)
         && isValidIntake(incoming())
         && incoming().patientId == existing().patientId
@@ -342,7 +435,7 @@ service cloud.firestore {
     match /chats/{chatId} {
       allow get: if isValidId(chatId) && isSignedIn() && existing().userId == request.auth.uid;
       allow list: if isSignedIn() && existing().userId == request.auth.uid;
-      allow create: if isVerifiedUser()
+      allow create: if isSignedIn()
         && isValidId(chatId)
         && isValidChatMessage(incoming())
         && incoming().createdAt == request.time;

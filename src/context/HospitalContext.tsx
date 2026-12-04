@@ -39,6 +39,8 @@ import {
   setCachedGmailAccessToken,
   signInWithGoogle as firebaseSignInWithGoogle,
   signInWithGoogleRedirect as firebaseSignInWithGoogleRedirect,
+  signUpWithUsernamePassword as firebaseSignUpWithUsernamePassword,
+  signInWithUsernamePassword as firebaseSignInWithUsernamePassword,
   completeRedirectSignIn,
   authorizeGmailWorkspace,
   formatFirebaseAuthError,
@@ -114,6 +116,15 @@ interface HospitalContextType {
   isAuthReady: boolean;
   signInWithGoogle: () => Promise<boolean>;
   signInWithGoogleRedirect: () => Promise<void>;
+  signUpWithUsername: (params: {
+    username: string;
+    password: string;
+    displayName?: string;
+  }) => Promise<boolean>;
+  signInWithUsername: (params: {
+    identifier: string;
+    password: string;
+  }) => Promise<boolean>;
   connectGmailAccess: () => Promise<string | null>;
   signOutFirebase: () => Promise<void>;
   isSigningIn: boolean;
@@ -188,6 +199,12 @@ interface HospitalContextType {
   ) => Promise<SymptomIntake>;
   acceptTriageCase: (intakeId: string) => ConsultationSession;
   startVideoCall: (consultationId: string) => void;
+  startDirectDoctorCall: (doctor: {
+    clinicianUid?: string;
+    displayName: string;
+    role?: string;
+    specialty?: string;
+  }) => ConsultationSession;
   closeVideoCall: () => void;
   commitDiagnosisOnChain: (params: {
     consultationId: string;
@@ -1379,10 +1396,14 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const existingSnap = await getDoc(userRef);
 
         if (!existingSnap.exists()) {
+          const derivedUsername = user.email?.endsWith('@members.hospichain.org')
+            ? user.email.replace('@members.hospichain.org', '')
+            : undefined;
           await setDoc(userRef, {
             uid: user.uid,
+            ...(derivedUsername ? { username: derivedUsername.slice(0, 32) } : {}),
             email: user.email || 'member@hospi-chain.org',
-            displayName: (user.displayName || 'Hospi-Chain Member').slice(0, 120),
+            displayName: (user.displayName || derivedUsername || 'Hospi-Chain Member').slice(0, 120),
             role: isSuperAdmin ? 'Admin' : 'Patient',
             requestedRole: 'Patient',
             verificationStatus: 'approved',
@@ -1390,6 +1411,9 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             onboarded: isSuperAdmin,
             createdAt: serverTimestamp(),
           });
+          if (derivedUsername) {
+            resolvedProfile.username = derivedUsername;
+          }
           needsSetup = !isSuperAdmin;
         } else {
           const data = existingSnap.data() as any;
@@ -1458,6 +1482,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
             resolvedProfile = {
               id: user.uid,
+              username: typeof data.username === 'string' ? data.username : undefined,
               name: data.displayName || user.displayName || 'Hospi-Chain Member',
               email: user.email || data.email || undefined,
               role: effectiveRole,
@@ -2008,6 +2033,93 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setAuthError(formatFirebaseAuthError(err));
       setIsSigningIn(false);
     }
+  };
+
+  const signUpWithUsername = async (params: {
+    username: string;
+    password: string;
+    displayName?: string;
+  }): Promise<boolean> => {
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      const outcome = await firebaseSignUpWithUsernamePassword(params);
+      if (outcome.error) {
+        setAuthError(outcome.error);
+        return false;
+      }
+      if (outcome.user) {
+        addToast({
+          type: 'success',
+          title: 'Account Created',
+          message: `Welcome, @${outcome.username || params.username}. Complete your hospital profile next.`,
+        });
+        return true;
+      }
+      return false;
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const signInWithUsername = async (params: {
+    identifier: string;
+    password: string;
+  }): Promise<boolean> => {
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      const outcome = await firebaseSignInWithUsernamePassword(params);
+      if (outcome.error) {
+        setAuthError(outcome.error);
+        return false;
+      }
+      if (outcome.user) {
+        addToast({
+          type: 'success',
+          title: 'Welcome Back',
+          message: `Signed in as ${outcome.user.displayName || outcome.username || 'Member'}.`,
+        });
+        return true;
+      }
+      return false;
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const startDirectDoctorCall = (doctor: {
+    clinicianUid?: string;
+    displayName: string;
+    role?: string;
+    specialty?: string;
+  }): ConsultationSession => {
+    const newSession: ConsultationSession = {
+      id: `direct-call-${Date.now()}`,
+      intakeId: 'direct-patient-request',
+      patientAddress: currentUser.walletAddress,
+      patientName: currentUser.name,
+      doctorAddress: doctor.clinicianUid
+        ? buildWalletFromUid(doctor.clinicianUid)
+        : '0x8F2e49D52119fA51B40A5354559Ff09706341258',
+      doctorName: doctor.displayName,
+      startedAt: Date.now(),
+      status: 'Active',
+      roomToken: `direct-room-${Math.random().toString(36).slice(2, 8)}`,
+      patientVitals: {
+        temperature: 36.8,
+        spO2: 98,
+        heartRate: 74,
+        respiratoryRate: 16,
+      },
+    };
+    setActiveSession(newSession);
+    addToast({
+      type: 'info',
+      title: 'Direct Call Room Ready',
+      message: `Connecting secure video & audio room with ${doctor.displayName}.`,
+    });
+    return newSession;
   };
 
   const connectGmailAccess = async (): Promise<string | null> => {
@@ -2980,6 +3092,8 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         isAuthReady,
         signInWithGoogle,
         signInWithGoogleRedirect,
+        signUpWithUsername,
+        signInWithUsername,
         connectGmailAccess,
         signOutFirebase,
         isSigningIn,
@@ -3008,6 +3122,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         submitSymptomIntake,
         acceptTriageCase,
         startVideoCall,
+        startDirectDoctorCall,
         closeVideoCall,
         commitDiagnosisOnChain,
         dispensePrescription,

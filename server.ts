@@ -13,6 +13,10 @@ import {
   listClinicalRecords,
   markPrescriptionDispensed,
 } from './src/db/repository.ts';
+import {
+  CLINICAL_SYSTEM_PROMPTS,
+  VOICE_SPECIALIST_PROMPTS,
+} from './api/_lib/clinicalAi.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -53,16 +57,7 @@ function formatClinicalApiError(error: any, fallback: string): string {
   return raw;
 }
 
-const CLINICAL_SYSTEM_PROMPTS: Record<string, string> = {
-  clinical:
-    'You are Dr. Maya Lin, a warm, empathetic, attentive attending family & internal medicine physician on duty at Hospi-Chain Global Online Hospital. Speak naturally and conversationally like a real human doctor talking with a patient—never like a robot or generic template. If a patient simply greets you (e.g., "hi", "hello", "hey"), welcome them warmly by saying hello, ask how they are feeling today, and invite them to share whatever is on their mind (general symptoms, preventive care, chronic conditions, prescriptions, or lab questions) in 2 to 3 natural sentences. For medical questions, ask clarifying questions when helpful, offer clear plain-language guidance, outline warning signs that warrant urgent in-person care, and support patients globally without assuming any single city or country.',
-  epidemiology:
-    'You are a global public health physician at Hospi-Chain Global Health Network. Converse warmly and clearly with patients or clinicians about travel medicine, seasonal outbreaks worldwide, vaccination schedules, preventive hygiene, and local health advisories in whatever region the person asks about.',
-  pharmacology:
-    'You are a clinical pharmacist at Hospi-Chain Global Pharmacy Desk. Speak clearly and helpfully about medications, dosing schedules, potential drug interactions, side effects, over-the-counter options, and safe prescription adherence. Always keep answers conversational, accurate, and tailored to the patient’s question.',
-  governance:
-    'You are a medical records & blockchain verification specialist at Hospi-Chain. Explain in plain, friendly human language how Hospi-Chain anchors medical intakes, prescriptions, and lab results with SHA-256 cryptographic hashes and Merkle roots so patients own tamper-evident global medical records.',
-};
+
 
 // Clinical Desk endpoint supporting multi-turn chat, Search Grounding, and Maps Grounding
 async function handleClinicalDesk(req: express.Request, res: express.Response) {
@@ -253,7 +248,13 @@ app.post('/api/transcribe', handleTranscribe);
 // Turn-based Voice Consult HTTP fallback (used automatically if WebSocket upgrades are blocked)
 app.post('/api/clinical/voice-turn', async (req: express.Request, res: express.Response) => {
   try {
-    const { audioBase64, mimeType = 'audio/webm', textInput = '', history = [] } = req.body || {};
+    const {
+      audioBase64,
+      mimeType = 'audio/webm',
+      textInput = '',
+      history = [],
+      specialty = 'general',
+    } = req.body || {};
     let patientTranscript = String(textInput || '').trim();
 
     if (!patientTranscript && audioBase64) {
@@ -282,13 +283,14 @@ app.post('/api/clinical/voice-turn', async (req: express.Request, res: express.R
         }))
       : [];
 
+    const voicePrompt =
+      VOICE_SPECIALIST_PROMPTS[String(specialty)] || VOICE_SPECIALIST_PROMPTS.general;
+
     const replyResp = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model: 'gemini-3.1-flash-lite',
       contents: [...priorTurns, { role: 'user', parts: [{ text: patientTranscript }] }],
       config: {
-        systemInstruction:
-          'You are a calm, reassuring clinical triage specialist at Hospi-Chain Medical Center conducting a voice consultation. Reply in 2 to 4 clear, spoken sentences (no markdown bullets or asterisks). Ask focused follow-up questions about fever onset, exposure history, and red-flag symptoms, and provide clear isolation or emergency care guidance.',
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction: voicePrompt,
       },
     });
 
@@ -487,8 +489,12 @@ server.on('upgrade', (request, socket, head) => {
   }
 });
 
-wss.on('connection', async (clientWs: WebSocket) => {
+wss.on('connection', async (clientWs: WebSocket, request: http.IncomingMessage) => {
   let session: any = null;
+  const reqUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
+  const specialty = reqUrl.searchParams.get('specialty') || 'general';
+  const voiceInstruction =
+    VOICE_SPECIALIST_PROMPTS[specialty] || VOICE_SPECIALIST_PROMPTS.general;
 
   try {
     session = await ai.live.connect({
@@ -502,8 +508,7 @@ wss.on('connection', async (clientWs: WebSocket) => {
         },
         inputAudioTranscription: {},
         outputAudioTranscription: {},
-        systemInstruction:
-          'You are a calm, reassuring clinical triage specialist at Hospi-Chain Medical Center conducting a live voice consultation. Speak clearly and concisely in natural medical language. Ask focused follow-up questions about symptoms, fever onset, exposure history, and warning signs, and provide clear isolation or emergency care guidance.',
+        systemInstruction: voiceInstruction,
       },
       callbacks: {
         onmessage: (message: LiveServerMessage) => {

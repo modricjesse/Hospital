@@ -32,6 +32,7 @@ import {
   HeartHandshake,
   ShieldCheck,
   Crown,
+  Compass,
 } from 'lucide-react';
 
 export type { WorkspaceTab };
@@ -63,6 +64,7 @@ const ALL_NAV_GROUPS: {
     items: [
       { id: 'lounge', label: 'Waiting Room', icon: HeartHandshake },
       { id: 'consult', label: 'Doctors & Consult', icon: MessageSquareText },
+      { id: 'directory', label: 'Directory & Wellness', icon: Compass },
       { id: 'patient', label: 'My Records', icon: Activity },
     ],
   },
@@ -96,7 +98,11 @@ const WORKSPACE_LABELS: Record<WorkspaceTab, { title: string; subtitle: string }
   },
   consult: {
     title: 'Doctors & Consult',
-    subtitle: 'Online doctor chat, live voice consult, and worldwide hospital finder',
+    subtitle: 'Direct doctor video calls, specialist desks, voice studio, and worldwide hospital finder',
+  },
+  directory: {
+    title: 'Directory & Wellness',
+    subtitle: 'Verified doctors, medical departments, daily wellness streaks, and community health tips',
   },
   patient: {
     title: 'My Records',
@@ -271,7 +277,7 @@ export const ClinicalSidebar: React.FC<SidebarProps> = ({
                     }}
                     className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                       isActive
-                        ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300'
+                        ? 'bg-gradient-to-r from-teal-50 to-amber-50/70 dark:from-teal-950/70 dark:to-teal-900/30 text-teal-800 dark:text-teal-300 border border-teal-200/60 dark:border-teal-800/50'
                         : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
@@ -357,9 +363,9 @@ export const ClinicalSidebar: React.FC<SidebarProps> = ({
             <div className="flex items-center justify-between pt-2 border-t border-slate-200/80 dark:border-slate-800 text-xs">
               <span
                 className="text-slate-500 dark:text-slate-400 truncate max-w-[165px]"
-                title={firebaseUser.email || ''}
+                title={currentUser.username ? `@${currentUser.username}` : firebaseUser.email || ''}
               >
-                {firebaseUser.email}
+                {currentUser.username ? `@${currentUser.username}` : firebaseUser.email}
               </span>
               <button
                 type="button"
@@ -462,8 +468,8 @@ export const ClinicalHeader: React.FC<TopHeaderProps> = ({
                   onClick={() => onNavigateTab(tabId)}
                   className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     isActive
-                      ? 'bg-teal-50 dark:bg-teal-950/70 text-teal-800 dark:text-teal-300'
-                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                      ? 'bg-gradient-to-r from-teal-600 to-teal-700 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-amber-50/80 dark:hover:bg-slate-800 hover:text-teal-900 dark:hover:text-white'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />

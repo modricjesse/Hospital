@@ -21,7 +21,7 @@ export function isPendingOrRejectedAccount(user: UserProfile): boolean {
   return user.verificationStatus === 'pending' || user.verificationStatus === 'rejected';
 }
 
-export const PATIENT_TABS: WorkspaceTab[] = ['lounge', 'consult', 'patient'];
+export const PATIENT_TABS: WorkspaceTab[] = ['lounge', 'consult', 'directory', 'patient'];
 
 export const CLINICIAN_TABS: WorkspaceTab[] = [
   'doctor',
@@ -42,6 +42,7 @@ export const SUPER_ADMIN_TABS: WorkspaceTab[] = [
   'ledger',
   'lounge',
   'consult',
+  'directory',
   'patient',
 ];
 

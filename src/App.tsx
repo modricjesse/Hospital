@@ -13,6 +13,7 @@ import { PendingVerificationGate } from './components/PendingVerificationGate';
 import { AdminConsole } from './components/AdminConsole';
 import { PatientWaitingLounge } from './components/PatientWaitingLounge';
 import { PatientConsultHub } from './components/PatientConsultHub';
+import { DirectoryHub } from './components/DirectoryHub';
 import { PatientPortal } from './components/PatientPortal';
 import { DoctorPortal } from './components/DoctorPortal';
 import { EpidemiologyDashboard } from './components/EpidemiologyDashboard';
@@ -24,7 +25,7 @@ import { LedgerExplorer } from './components/LedgerExplorer';
 import { WebRtcConsultationModal } from './components/WebRtcConsultationModal';
 import { ToastContainer } from './components/Toast';
 import { HospiChainLogo } from './components/HospiChainLogo';
-import { DispatchDraft } from './types/hospital';
+import { AssistantSpecialty, DispatchDraft } from './types/hospital';
 import {
   getAllowedTabsForUser,
   getHomeTabForUser,
@@ -97,6 +98,10 @@ const AppContent: React.FC = () => {
   } = useHospital();
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('lounge');
+  const [consultInitialMode, setConsultInitialMode] = useState<
+    'direct' | 'assistants' | 'voice' | 'map'
+  >('direct');
+  const [consultSpecialty, setConsultSpecialty] = useState<AssistantSpecialty>('general');
   const [menuOpen, setMenuOpen] = useState(false);
   const [isCallModalOpen, setIsCallModalOpen] = useState(false);
   const [isDispatchOpen, setIsDispatchOpen] = useState(false);
@@ -161,6 +166,12 @@ const AppContent: React.FC = () => {
     setIsCallModalOpen(true);
   };
 
+  const handleConsultSpecialty = (specialty: AssistantSpecialty) => {
+    setConsultSpecialty(specialty);
+    setConsultInitialMode('assistants');
+    handleNavigateTab('consult');
+  };
+
   const handleProceedToDiagnosis = () => {
     setIsCallModalOpen(false);
     if (allowedTabs.includes('doctor')) {
@@ -215,7 +226,7 @@ const AppContent: React.FC = () => {
 
   // 5. Role-Scoped Authenticated Hospital Workspace
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-150">
+    <div className="min-h-screen bg-[#FBFBF8] dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-150">
       {/* Collapsible Role-Scoped Services Drawer */}
       <ClinicalSidebar
         activeTab={effectiveTab}
@@ -240,7 +251,19 @@ const AppContent: React.FC = () => {
         {effectiveTab === 'lounge' && allowedTabs.includes('lounge') && (
           <PatientWaitingLounge onNavigateTab={handleNavigateTab} />
         )}
-        {effectiveTab === 'consult' && allowedTabs.includes('consult') && <PatientConsultHub />}
+        {effectiveTab === 'consult' && allowedTabs.includes('consult') && (
+          <PatientConsultHub
+            onLaunchCall={handleLaunchCall}
+            initialMode={consultInitialMode}
+            initialSpecialty={consultSpecialty}
+          />
+        )}
+        {effectiveTab === 'directory' && allowedTabs.includes('directory') && (
+          <DirectoryHub
+            onLaunchCall={handleLaunchCall}
+            onConsultSpecialty={handleConsultSpecialty}
+          />
+        )}
         {effectiveTab === 'patient' && allowedTabs.includes('patient') && (
           <PatientPortal onLaunchCall={handleLaunchCall} />
         )}
